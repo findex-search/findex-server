@@ -231,6 +231,83 @@ pub async fn login(
     }
 }
 
+/// Longest app name stored with an issued API Token.
+const TOKEN_NAME_MAX: usize = 64;
+/// Issued API Tokens per User and hour, so a script or a stuck app can't flood the Catalog.
+const TOKENS_PER_HOUR: usize = 5;
+
+/// When each User was last issued tokens (in memory; a restart resets the window).
+static ISSUED: std::sync::LazyLock<Mutex<HashMap<i64, Vec<Instant>>>> =
+    std::sync::LazyLock::new(Mutex::default);
+
+/// Records one issuance for `user_id`; false when the hourly limit is reached.
+fn may_issue(user_id: i64) -> bool {
+    let Ok(mut issued) = ISSUED.lock() else {
+        return false;
+    };
+    let times = issued.entry(user_id).or_default();
+    times.retain(|t| t.elapsed() < Duration::from_secs(3600));
+    if times.len() >= TOKENS_PER_HOUR {
+        return false;
+    }
+    times.push(Instant::now());
+    true
+}
+
+/// `POST /api/v1/tokens` with `{"user", "password", "name"}`: issues a new API Token for an app
+/// (such as the Android app's search), so the app never stores the password. 201 with
+/// `{"token"}` (shown once), 400 for a bad name, 401 for wrong credentials, 429 after
+/// [`TOKENS_PER_HOUR`] issuances in an hour. Revoked like any API Token.
+pub async fn issue_token(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    Json(body): Json<Value>,
+) -> Response {
+    if !crate::search_api::host_allowed(&headers) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
+    let user = body["user"].as_str().unwrap_or_default().to_owned();
+    let password = body["password"].as_str().unwrap_or_default().to_owned();
+    let name = body["name"].as_str().unwrap_or_default().trim().to_owned();
+    if name.is_empty()
+        || name.chars().count() > TOKEN_NAME_MAX
+        || name.chars().any(char::is_control)
+    {
+        return StatusCode::BAD_REQUEST.into_response();
+    }
+    let issued = tokio::task::spawn_blocking(move || {
+        let user_id = check_password(&state, &user, &password).ok_or(StatusCode::UNAUTHORIZED)?;
+        if !may_issue(user_id) {
+            return Err(StatusCode::TOO_MANY_REQUESTS);
+        }
+        let failed = StatusCode::INTERNAL_SERVER_ERROR;
+        let token = new_token().map_err(|_| failed)?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|d| i64::try_from(d.as_nanos()).ok())
+            .ok_or(failed)?;
+        state
+            .catalog
+            .lock()
+            .map_err(|_| failed)?
+            .add_api_token(user_id, &format!("app: {name}"), &secret_hash(&token), now)
+            .map_err(|_| failed)?;
+        tracing::info!(user = user_id, name, "api token issued");
+        Ok(token)
+    })
+    .await
+    .unwrap_or(Err(StatusCode::INTERNAL_SERVER_ERROR));
+    match issued {
+        Ok(token) => (
+            StatusCode::CREATED,
+            Json(serde_json::json!({ "token": token })),
+        )
+            .into_response(),
+        Err(status) => status.into_response(),
+    }
+}
+
 /// `POST /api/v1/logout`: ends the session and clears the cookie.
 pub async fn logout(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if let Some(id) = cookie_value(&headers) {

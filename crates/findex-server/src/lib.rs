@@ -94,6 +94,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/search", get(search_api::handler))
         .route("/api/v1/login", axum::routing::post(auth::login))
         .route("/api/v1/logout", axum::routing::post(auth::logout))
+        .route("/api/v1/tokens", axum::routing::post(auth::issue_token))
         .route("/api/v1/me", get(modules_api::me))
         .route("/api/v1/modules", get(modules_api::list))
         .route(

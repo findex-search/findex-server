@@ -151,6 +151,66 @@ async fn search_requires_auth_and_shows_only_own_devices() -> TestResult {
         "{alex}"
     );
 
+    // Apps trade the password for an API Token once, then search with it.
+    let denied = http(
+        addr,
+        "POST",
+        "/api/v1/tokens",
+        &[],
+        r#"{"user":"alex","password":"wrong","name":"tablet"}"#,
+    )
+    .await?;
+    assert_eq!(status(&denied), "401");
+    let unnamed = http(
+        addr,
+        "POST",
+        "/api/v1/tokens",
+        &[],
+        r#"{"user":"alex","password":"correct horse battery","name":" "}"#,
+    )
+    .await?;
+    assert_eq!(status(&unnamed), "400");
+    let issued = http(
+        addr,
+        "POST",
+        "/api/v1/tokens",
+        &[],
+        r#"{"user":"alex","password":"correct horse battery","name":"tablet"}"#,
+    )
+    .await?;
+    assert_eq!(status(&issued), "201", "{issued}");
+    // Four more fit the hourly limit (five in all), the sixth is refused.
+    for expected in ["201", "201", "201", "201", "429"] {
+        let again = http(
+            addr,
+            "POST",
+            "/api/v1/tokens",
+            &[],
+            r#"{"user":"alex","password":"correct horse battery","name":"tablet"}"#,
+        )
+        .await?;
+        assert_eq!(status(&again), expected);
+    }
+    let token = issued
+        .split("\"token\":\"")
+        .nth(1)
+        .and_then(|t| t.split('"').next())
+        .ok_or("no token")?
+        .to_owned();
+    assert!(token.starts_with("fdx_"));
+    let by_token = http(
+        addr,
+        "GET",
+        "/api/v1/search?q=report",
+        &[("Authorization", &format!("Bearer {token}"))],
+        "",
+    )
+    .await?;
+    assert!(
+        by_token.contains("alex-report.txt") && !by_token.contains("sam-report.txt"),
+        "{by_token}"
+    );
+
     http(addr, "POST", "/api/v1/logout", &[("Cookie", &cookie)], "").await?;
     let after = http(
         addr,
