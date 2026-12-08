@@ -1,0 +1,25 @@
+[workspace]
+resolver = "3"
+members = ["crates/findex-server", "crates/findex-modules", "modules/test-misbehave"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT"
+rust-version = "1.97"
+
+[workspace.lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+too_many_lines = "warn"
+unwrap_used = "warn"
+
+[workspace.lints.rust]
+# `deny`, not `forbid`: OS-API wrappers may `#[allow(unsafe_code)]` in exactly one module each,
+# with a `// SAFETY:` comment on every block.
+unsafe_code = "deny"
+
+# Debug builds keep line tables only (enough for backtraces) and none for dependencies.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false

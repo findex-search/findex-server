@@ -1,0 +1,152 @@
+/// The interface between the findex core server and a Module (a WebAssembly component).
+///
+/// A Module runs inside the core, isolated: it can reach only the functions in `host`, gets a
+/// memory cap and a time budget per call, and a crash ends only the Module instance.
+/// Queries and results use the findex Protocol (`proto/findex/v1`, protobuf bytes), so the core
+/// protocol stays the single source of truth and this interface rarely changes.
+package findex:module@0.1.0;
+
+interface types {
+    /// An authenticated User, as an opaque handle. Valid only inside the instance that received
+    /// it: from an authenticated HTTP request (for that call) or from `host.login` (for the
+    /// instance's lifetime, which for TCP is one connection).
+    type caller = u64;
+
+    enum log-level { error, warn, info, debug }
+
+    /// A TCP listener the Module wants. The owner sets the address with the Setting
+    /// `<name>.bind`; without it, `default-bind` is used.
+    record listener {
+        name: string,
+        default-bind: string,
+    }
+
+    /// One choice of a `choice` Setting.
+    record choice {
+        value: string,
+        label: string,
+    }
+
+    /// The type of a Setting, with its constraints. Values are stored as strings:
+    /// `boolean` as `true`/`false`, `integer` in decimal.
+    variant setting-kind {
+        boolean,
+        integer(tuple<s64, s64>),
+        /// Text up to the given length in characters; `required` refuses an empty value.
+        text(text-rules),
+        /// Like text, but write-only: the core never shows the stored value again.
+        secret(text-rules),
+        choice(list<choice>),
+    }
+
+    record text-rules {
+        max-length: u32,
+        required: bool,
+    }
+
+    /// One Setting the owner can change. The core stores the values, applies `default`, checks
+    /// the constraints and renders the form in the Web UI; the Module draws no UI itself.
+    record setting {
+        key: string,
+        label: string,
+        help: string,
+        kind: setting-kind,
+        default: string,
+        /// Settings are shown in groups, in the order the groups first appear.
+        group: string,
+        /// Key of a `boolean` Setting that must be on for this one to apply (greyed out otherwise).
+        enabled-when: option<string>,
+    }
+
+    /// A problem with one Setting value, shown next to that field.
+    record field-error {
+        key: string,
+        message: string,
+    }
+
+    /// What the Module provides and asks for. The core reads it once at load time. Every route,
+    /// listener and folder request is a permission the owner approves when enabling the Module;
+    /// a new version asking for more stays disabled until approved again.
+    record info {
+        /// Module name, such as `compat-mcp`: lower case, digits and `-`.
+        name: string,
+        version: string,
+        description: string,
+        author: string,
+        /// Home page or source repository.
+        link: string,
+        /// Exact HTTP paths the core forwards to `handle-http`, such as `/mcp`.
+        http-routes: list<string>,
+        /// TCP listeners; each connection gets its own instance (`tcp-open`, `tcp-receive`).
+        /// Their addresses are Settings the core adds (`<name>.bind`).
+        tcp-listeners: list<listener>,
+        settings: list<setting>,
+        /// Set when the Module wants to read folders on the Server: why, shown to the owner when
+        /// approving. The owner picks the folders (Setting `folders`, one path per line); each
+        /// is mounted read-only at `/folders/1`, `/folders/2`, … in WASI. Nothing else of the
+        /// file system is visible.
+        folders: option<string>,
+    }
+
+    record http-request {
+        method: string,
+        /// Path without the query string.
+        path: string,
+        query: string,
+        /// Lower-case header names.
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+        /// Set when the request carried a valid API Token or login session.
+        caller: option<caller>,
+    }
+
+    record http-response {
+        status: u16,
+        headers: list<tuple<string, string>>,
+        body: list<u8>,
+    }
+
+    /// Bytes to send, and whether to close the connection afterwards.
+    record tcp-output {
+        data: list<u8>,
+        close: bool,
+    }
+}
+
+interface host {
+    use types.{caller, log-level};
+
+    /// Runs a Query for `caller`. `request` is a `findex.v1.QueryRequest`, the reply a
+    /// `findex.v1.QueryResponse` (both protobuf). Results only cover the caller's Devices.
+    search: func(caller: caller, request: list<u8>) -> result<list<u8>, string>;
+
+    /// Checks a findex User name and one of that User's API Tokens (never the User's password:
+    /// Module protocols may be plaintext). Returns a caller on success.
+    login: func(user: string, token: string) -> option<caller>;
+
+    /// The current value of one of the Module's Settings (the default when the owner hasn't
+    /// set it). Settings changes apply to instances created afterwards.
+    setting: func(key: string) -> option<string>;
+
+    log: func(level: log-level, message: string);
+}
+
+world module {
+    use types.{info, http-request, http-response, tcp-output, field-error};
+    import host;
+
+    export info: func() -> info;
+
+    /// Checks a complete set of Setting values (constraints already checked by the core) for
+    /// rules across fields. An empty list accepts them.
+    export validate: func(settings: list<tuple<string, string>>) -> list<field-error>;
+
+    /// Handles one request on one of the Module's `http-routes`.
+    export handle-http: func(request: http-request) -> http-response;
+
+    /// A TCP connection opened; returns the greeting.
+    export tcp-open: func(listener: string) -> tcp-output;
+
+    /// Bytes arrived on the connection. The Module buffers partial input itself.
+    export tcp-receive: func(data: list<u8>) -> tcp-output;
+}

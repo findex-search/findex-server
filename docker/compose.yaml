@@ -1,0 +1,37 @@
+# findex: core server + web UI. Build the images first:
+#   docker build -f docker/core.Dockerfile -t findex-core .
+#   docker build -t findex-web https://github.com/findex-search/findex-webui.git
+# then: docker compose -f docker/compose.yaml up -d
+# and create the first User (becomes admin):
+#   docker compose -f docker/compose.yaml exec -T findex-core findex-server add-user alex <<< 'a long password'
+#
+# Browser logins need HTTPS (the session cookie is Secure): set FINDEX_WEB_ADDRESS to a host name
+# Caddy can get a certificate for, or put an HTTPS reverse proxy in front of port 8080.
+name: findex
+services:
+  findex-core:
+    image: findex-core
+    restart: unless-stopped
+    environment:
+      FINDEX_ALLOWED_HOSTS: ${FINDEX_HOST:-findex.example}
+    volumes:
+      # An SSD or pool path, not a FUSE/network share (SQLite needs working locks).
+      - ${FINDEX_DATA:-./findex-data}:/data
+    ports:
+      # Optional: the Everything app endpoint (compat-etp Module, plaintext; LAN only).
+      # Set the Module's etp.bind to 0.0.0.0:2121 inside the container.
+      - "${FINDEX_ETP_PUBLISH:-127.0.0.1:2121}:2121"
+    healthcheck:
+      test: ["CMD", "findex-server", "healthcheck"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  findex-web:
+    image: findex-web
+    restart: unless-stopped
+    depends_on: [findex-core]
+    environment:
+      FINDEX_CORE: findex-core:8480
+      FINDEX_WEB_ADDRESS: ${FINDEX_WEB_ADDRESS::8080}
+    ports:
+      - "${FINDEX_WEB_PUBLISH:-8080}:8080"

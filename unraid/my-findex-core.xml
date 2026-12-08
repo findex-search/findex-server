@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- findex core server for Unraid (DockerMan). Image: build docker/core.Dockerfile (no registry image yet).
+     Put the data path on a pool, not the array or a FUSE share. Pair with my-findex-web.xml. -->
+<Container version="2">
+  <Name>findex-core</Name>
+  <Repository>findex-core:latest</Repository>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>findex core server: Agent sync, Catalog, search, HTTP API and Modules (works with the Everything app by voidtools through the compat-etp Module).</Overview>
+  <Category>Tools:</Category>
+  <ExtraParams>--restart=unless-stopped -p 172.17.0.1:8480:8480</ExtraParams>
+  <PostArgs/>
+  <Config Name="Data" Target="/data" Default="/mnt/cache/findex" Mode="rw" Description="Catalog, keys and Modules (owned by uid 10001)" Type="Path" Display="always" Required="true" Mask="false">/mnt/cache/findex</Config>
+  <Config Name="Allowed hosts" Target="FINDEX_ALLOWED_HOSTS" Default="findex.example" Mode="" Description="Comma-separated host names clients use" Type="Variable" Display="always" Required="true" Mask="false">findex.example</Config>
+  <Config Name="ETP port" Target="2121" Default="2121" Mode="tcp" Description="Optional: Everything app endpoint (plaintext, LAN only); set the Module's etp.bind to 0.0.0.0:2121" Type="Port" Display="advanced" Required="false" Mask="false"/>
+</Container>

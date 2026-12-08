@@ -1,0 +1,222 @@
+//! findex-server: the core server. Agent sync (`/api/v1/sync`), Catalog, search API, and the
+//! Module host (Modules in `<data dir>/modules`, such as `compat-mcp` and `compat-etp`).
+//!
+//! Environment: `FINDEX_DATA_DIR` (default `./findex-data`), `FINDEX_HTTP_BIND` (default
+//! `127.0.0.1:8480`), `FINDEX_SAFE_MODE=1` (start without Modules). Admin commands: see `admin`.
+
+use anyhow::Context as _;
+
+fn data_dir() -> std::path::PathBuf {
+    std::env::var_os("FINDEX_DATA_DIR").map_or_else(|| "findex-data".into(), Into::into)
+}
+
+use findex_server::auth::hex;
+
+/// Enrollment codes expire after 15 minutes.
+const ENROLLMENT_TTL_NS: i64 = 15 * 60 * 1_000_000_000;
+
+fn random_secret() -> anyhow::Result<[u8; 32]> {
+    let mut b = [0u8; 32];
+    getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("random source: {e}"))?;
+    Ok(b)
+}
+
+fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
+/// Admin commands:
+/// - `key`: print the Server Identity Key (public, hex) for `findex-agent pin`.
+/// - `add-user <name> [--admin]`: create a User or reset its password; the password is read from
+///   stdin. The first User is always admin (D9); `--admin` grants the role to another one.
+/// - `add-token <user> <token-name>`: create an API Token for scripts; printed once.
+/// - `enroll <user> <device-name> <server-ws-url>`: print a one-time Enrollment code (valid 15
+///   minutes) for `findex-agent enroll`.
+/// - `module list | enable <name> | disable <name> | set <name> <key> <value>`: manage installed
+///   Modules (`.wasm` files in `<data dir>/modules`). Takes effect when the Server starts.
+fn admin(args: &[String]) -> anyhow::Result<()> {
+    let state = findex_server::AppState::open(&findex_server::Config {
+        data_dir: data_dir(),
+    })?;
+    match args.first().map(String::as_str) {
+        Some("key") => println!("{}", hex(&state.server_key.verifying_key().to_bytes())),
+        Some("enroll") => {
+            let [_, user, name, url] = args else {
+                anyhow::bail!("usage: findex-server enroll <user> <device-name> <server-ws-url>");
+            };
+            let secret = hex(&random_secret()?);
+            let catalog = state
+                .catalog
+                .lock()
+                .map_err(|_| anyhow::anyhow!("catalog lock poisoned"))?;
+            let user_id = catalog.ensure_user(user)?;
+            let expires = now_ns().saturating_add(ENROLLMENT_TTL_NS);
+            catalog.add_enrollment(
+                user_id,
+                name,
+                &findex_server::auth::secret_hash(&secret),
+                expires,
+            )?;
+            let key = hex(&state.server_key.verifying_key().to_bytes());
+            // One line, QR-friendly. Valid once, for 15 minutes.
+            println!("findex1|{url}|{key}|{secret}");
+        }
+        Some("add-user") => {
+            let (name, grant) = match args {
+                [_, name] => (name, false),
+                [_, name, flag] if flag == "--admin" => (name, true),
+                _ => anyhow::bail!(
+                    "usage: findex-server add-user <name> [--admin]  (password on stdin)"
+                ),
+            };
+            let mut password = String::new();
+            std::io::stdin().read_line(&mut password)?;
+            let password = password.trim_end_matches(['\r', '\n']);
+            anyhow::ensure!(
+                password.chars().count() >= 12,
+                "use a password of at least 12 characters"
+            );
+            let hash = findex_server::auth::hash_password(password)?;
+            let mut catalog = state
+                .catalog
+                .lock()
+                .map_err(|_| anyhow::anyhow!("catalog lock poisoned"))?;
+            let id = catalog.set_password(name, &hash)?;
+            if grant {
+                catalog.set_admin(id, true)?;
+            }
+            let role = if catalog.is_admin(id)? {
+                "admin"
+            } else {
+                "user"
+            };
+            println!("password set for {name} ({role})");
+        }
+        Some("add-token") => {
+            let [_, user, token_name] = args else {
+                anyhow::bail!("usage: findex-server add-token <user> <token-name>");
+            };
+            let token = findex_server::auth::new_token()?;
+            let catalog = state
+                .catalog
+                .lock()
+                .map_err(|_| anyhow::anyhow!("catalog lock poisoned"))?;
+            let user_id = catalog.ensure_user(user)?;
+            catalog.add_api_token(
+                user_id,
+                token_name,
+                &findex_server::auth::secret_hash(&token),
+                now_ns(),
+            )?;
+            println!("{token}");
+        }
+        Some("module") => module_admin(&state, &args[1..])?,
+        _ => anyhow::bail!(
+            "usage: findex-server [key | add-user <name> [--admin] | add-token <user> <name> | enroll <user> <device> <url> | module ...]"
+        ),
+    }
+    Ok(())
+}
+
+fn module_admin(state: &findex_server::AppState, args: &[String]) -> anyhow::Result<()> {
+    let modules = state.modules();
+    let find = |name: &str| {
+        modules
+            .get(name)
+            .with_context(|| format!("no module named {name} in the modules folder"))
+    };
+    match args {
+        [cmd] if cmd == "list" => {
+            for m in modules.all() {
+                let i = m.info();
+                let on = if m.enabled() { "enabled" } else { "disabled" };
+                println!("{}\t{}\t{on}\t{}", i.name, i.version, i.description);
+                for p in m.unapproved() {
+                    println!("  needs approval (module enable): {p}");
+                }
+                for (key, value) in m.shown_values() {
+                    println!("  {key} = {}", value.as_deref().unwrap_or("(secret)"));
+                }
+            }
+        }
+        [cmd, name] if cmd == "enable" || cmd == "disable" => {
+            let module = find(name)?;
+            if cmd == "enable" {
+                println!("{name} may now:");
+                for p in module.permissions() {
+                    println!("  - {p}");
+                }
+            }
+            module.set_enabled(cmd == "enable")?;
+            println!("{name} {cmd}d; restart the server to apply");
+        }
+        [cmd, name, key, value] if cmd == "set" => {
+            let changes = std::collections::BTreeMap::from([(key.clone(), value.clone())]);
+            let errors = findex_modules::block_on(find(name)?.update(&changes))??;
+            if let Some(e) = errors.first() {
+                anyhow::bail!("{}: {}", e.key, e.message);
+            }
+            println!("{name}: {key} saved; restart the server to apply");
+        }
+        _ => anyhow::bail!(
+            "usage: findex-server module list | enable <name> | disable <name> | set <name> <key> <value>"
+        ),
+    }
+    Ok(())
+}
+
+/// `healthcheck`: exits 0 when the local Server answers `/healthz` (for container health
+/// checks; opens no Catalog).
+fn healthcheck() -> anyhow::Result<()> {
+    use std::io::{Read as _, Write as _};
+    let bind = std::env::var("FINDEX_HTTP_BIND").unwrap_or_else(|_| "127.0.0.1:8480".into());
+    let port = bind.rsplit(':').next().unwrap_or("8480");
+    let addr: std::net::SocketAddr = format!("127.0.0.1:{port}").parse()?;
+    let timeout = std::time::Duration::from_secs(3);
+    let mut s = std::net::TcpStream::connect_timeout(&addr, timeout)?;
+    s.set_read_timeout(Some(timeout))?;
+    s.write_all(b"GET /healthz HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n")?;
+    let mut reply = String::new();
+    s.read_to_string(&mut reply)?;
+    anyhow::ensure!(
+        reply.starts_with("HTTP/1.1 200"),
+        "unhealthy: {}",
+        reply.lines().next().unwrap_or("")
+    );
+    Ok(())
+}
+
+#[tokio::main]
+async fn main() -> anyhow::Result<()> {
+    // Logs go to stderr so command output (keys, results) stays machine-readable on stdout.
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .init();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == "healthcheck") {
+        return healthcheck();
+    }
+    if !args.is_empty() {
+        return admin(&args);
+    }
+    let config = findex_server::Config {
+        data_dir: data_dir(),
+    };
+    let state = findex_server::AppState::open(&config)?;
+    let http_bind = std::env::var("FINDEX_HTTP_BIND").unwrap_or_else(|_| "127.0.0.1:8480".into());
+    let http = tokio::net::TcpListener::bind(&http_bind)
+        .await
+        .with_context(|| format!("bind {http_bind}"))?;
+    tracing::info!(%http_bind, data_dir = %config.data_dir.display(), "sync endpoint listening");
+    findex_server::modules::start_listeners(&state).await;
+
+    tokio::select! {
+        r = axum::serve(http, findex_server::router(state)) => r.context("http server stopped")?,
+        r = tokio::signal::ctrl_c() => r.context("waiting for ctrl-c")?,
+    }
+    Ok(())
+}

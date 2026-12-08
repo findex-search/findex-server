@@ -1,0 +1,32 @@
+[package]
+name = "findex-server"
+version = "0.0.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+argon2 = "0.6.0"
+axum = { version = "0.8.9", features = ["ws"] }
+ed25519-dalek = "3.0.0"
+findex-catalog = { git = "https://github.com/findex-search/findex-core", tag = "v0.1.0" }
+findex-modules = { version = "0.0.0", path = "../findex-modules" }
+findex-engine = { git = "https://github.com/findex-search/findex-core", tag = "v0.1.0" }
+findex-proto = { git = "https://github.com/findex-search/findex-core", tag = "v0.1.0" }
+findex-sync = { git = "https://github.com/findex-search/findex-core", tag = "v0.1.0" }
+getrandom = "0.4.4"
+prost = "0.14.6"
+serde_json = "1.0.157"
+sha2 = "0.11.3"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "fs"] }
+tracing = "0.1.44"
+tracing-subscriber = "0.3.23"
+
+[dev-dependencies]
+futures-util = "0.3.34"
+tokio-tungstenite = "0.30.0"

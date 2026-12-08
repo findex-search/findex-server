@@ -1,0 +1,208 @@
+//! `GET /api/v1/sync`: one WebSocket per Agent Session, binary Protobuf frames
+//! (`AgentMessage` in, `ServerMessage` out).
+
+use std::sync::Arc;
+
+use axum::extract::State;
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
+use axum::response::Response;
+use findex_proto::v1::{AgentMessage, ServerMessage};
+use findex_sync::{ServerSession, SessionError, fatal_error};
+use prost::Message as _;
+
+use crate::AppState;
+
+/// The live Session of one Device: install nonce, session id, and the signal that closes it.
+type Live = (Vec<u8>, u64, Arc<tokio::sync::Notify>);
+
+/// One live Session per Device, keyed by Device id.
+#[derive(Default)]
+pub struct LiveSessions(
+    std::sync::Mutex<std::collections::HashMap<i64, Live>>,
+    std::sync::atomic::AtomicU64,
+);
+
+/// Outcome of registering a freshly authenticated Session.
+enum Claim {
+    /// Registered; `Notify` fires when a newer Session of the same installation replaces it.
+    Granted(u64, Arc<tokio::sync::Notify>),
+    /// Another installation of this Device is connected: a clone.
+    Clone,
+}
+
+impl LiveSessions {
+    fn claim(&self, device: i64, install_nonce: &[u8]) -> Claim {
+        let id = self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let Ok(mut map) = self.0.lock() else {
+            return Claim::Clone;
+        };
+        if let Some((nonce, _, kick)) = map.get(&device) {
+            if nonce.as_slice() != install_nonce {
+                return Claim::Clone;
+            }
+            // Same installation reconnecting (e.g. after a network drop): close the old one.
+            kick.notify_one();
+        }
+        let kick = Arc::new(tokio::sync::Notify::new());
+        map.insert(device, (install_nonce.to_vec(), id, Arc::clone(&kick)));
+        Claim::Granted(id, kick)
+    }
+
+    fn release(&self, device: i64, session: u64) {
+        if let Ok(mut map) = self.0.lock()
+            && map.get(&device).is_some_and(|(_, id, _)| *id == session)
+        {
+            map.remove(&device);
+        }
+    }
+
+    /// True when the Device has a live Session (its Entries can be transferred now).
+    #[must_use]
+    pub fn is_online(&self, device: i64) -> bool {
+        self.0.lock().is_ok_and(|m| m.contains_key(&device))
+    }
+
+    /// Devices with a live Session.
+    #[must_use]
+    pub fn connected(&self) -> usize {
+        self.0.lock().map_or(0, |m| m.len())
+    }
+}
+
+/// Upgrades the request and runs the Session.
+pub async fn handler(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> Response {
+    ws.max_message_size(16 << 20)
+        .on_upgrade(move |socket| async move {
+            if let Err(e) = run(socket, state).await {
+                tracing::info!(error = %e, "sync session ended");
+            }
+        })
+}
+
+fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
+async fn send(socket: &mut WebSocket, msg: &ServerMessage) -> anyhow::Result<()> {
+    socket
+        .send(Message::Binary(msg.encode_to_vec().into()))
+        .await?;
+    Ok(())
+}
+
+async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> {
+    let (session, challenge) = ServerSession::start(&state.server_key, env!("CARGO_PKG_VERSION"))?;
+    send(&mut socket, &challenge).await?;
+    let mut session = Some(session);
+    let mut claimed: Option<(i64, u64, Arc<tokio::sync::Notify>)> = None;
+    let result = loop {
+        let frame = match &claimed {
+            Some((_, _, kick)) => tokio::select! {
+                f = socket.recv() => f,
+                () = kick.notified() => {
+                    tracing::info!("replaced by a newer session of the same installation");
+                    break Ok(());
+                }
+            },
+            None => socket.recv().await,
+        };
+        let Some(frame) = frame else { break Ok(()) };
+        let bytes = match frame? {
+            Message::Binary(b) => b,
+            Message::Close(_) => break Ok(()),
+            // Ping/Pong are answered by axum; text frames are not part of the protocol.
+            _ => continue,
+        };
+        let msg = AgentMessage::decode(bytes.as_ref())?;
+        let state_for_task = Arc::clone(&state);
+        let s = session
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("session lost"))?;
+        let (s, result) =
+            tokio::task::spawn_blocking(move || handle(&state_for_task, s, msg)).await?;
+        let replies = match result {
+            Ok(r) => r,
+            Err(e) => break refuse(&mut socket, &e).await,
+        };
+        // First authenticated message: claim the Device's single live slot.
+        if claimed.is_none()
+            && let Some(device) = s.device()
+        {
+            match state.live.claim(device.0, s.install_nonce()) {
+                Claim::Granted(id, kick) => claimed = Some((device.0, id, kick)),
+                Claim::Clone => {
+                    tracing::warn!(
+                        device = device.0,
+                        "second installation connected with the same key: refused"
+                    );
+                    let e = SessionError::Unexpected(
+                        "device already connected from another installation",
+                    );
+                    break refuse(&mut socket, &e).await;
+                }
+            }
+        }
+        for r in &replies {
+            send(&mut socket, r).await?;
+        }
+        session = Some(s);
+    };
+    if let Some((device, id, _)) = claimed {
+        state.live.release(device, id);
+    }
+    result
+}
+
+/// Agent messages taking longer than this are logged with a breakdown.
+const SLOW_MESSAGE: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// Runs one message through the Session and keeps the Search Engine current, on a blocking
+/// thread (SQLite).
+fn handle(
+    state: &AppState,
+    mut s: ServerSession,
+    msg: AgentMessage,
+) -> (ServerSession, Result<Vec<ServerMessage>, SessionError>) {
+    let changes = match &msg.body {
+        Some(findex_proto::v1::agent_message::Body::Batch(b)) => b.changes.len(),
+        _ => 0,
+    };
+    let started = std::time::Instant::now();
+    let result = match state.catalog.lock() {
+        Ok(mut catalog) => {
+            let locked = started.elapsed();
+            let result = s.handle(&mut catalog, msg, now_ns());
+            let applied = started.elapsed();
+            if result.is_ok()
+                && let Ok(mut engine) = state.engine.write()
+                && let Err(e) = engine.sync(&catalog)
+            {
+                tracing::error!(error = %e, "search engine sync failed");
+            }
+            let total = started.elapsed();
+            if total > SLOW_MESSAGE {
+                tracing::warn!(
+                    changes,
+                    lock_ms = locked.as_millis(),
+                    apply_ms = applied.saturating_sub(locked).as_millis(),
+                    engine_ms = total.saturating_sub(applied).as_millis(),
+                    "slow agent message"
+                );
+            }
+            result
+        }
+        Err(_) => Err(SessionError::Unexpected("catalog lock poisoned")),
+    };
+    (s, result)
+}
+
+async fn refuse(socket: &mut WebSocket, e: &SessionError) -> anyhow::Result<()> {
+    tracing::warn!(error = %e, "refusing sync session");
+    send(socket, &fatal_error(e)).await?;
+    socket.send(Message::Close(None)).await?;
+    Ok(())
+}

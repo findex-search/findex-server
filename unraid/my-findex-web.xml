@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<!-- findex web UI for Unraid (DockerMan). Image: build web/Dockerfile. Browser logins need HTTPS:
+     put an HTTPS reverse proxy (or tailscale serve) in front of the published port. -->
+<Container version="2">
+  <Name>findex-web</Name>
+  <Repository>findex-web:latest</Repository>
+  <Network>bridge</Network>
+  <Shell>sh</Shell>
+  <Privileged>false</Privileged>
+  <Overview>findex web UI: search all your devices' files; proxies the API, Agent sync and /mcp to findex-core.</Overview>
+  <Category>Tools:</Category>
+  <WebUI>http://[IP]:[PORT:8080]/</WebUI>
+  <ExtraParams>--restart=unless-stopped</ExtraParams>
+  <PostArgs/>
+  <Config Name="Web port" Target="8080" Default="8080" Mode="tcp" Description="HTTP; front it with HTTPS" Type="Port" Display="always" Required="true" Mask="false">8080</Config>
+  <Config Name="Core" Target="FINDEX_CORE" Default="172.17.0.1:8480" Mode="" Description="findex-core address" Type="Variable" Display="always" Required="true" Mask="false">172.17.0.1:8480</Config>
+</Container>

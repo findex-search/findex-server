@@ -1,0 +1,110 @@
+//! findex-server: Catalog, Agent sync endpoint, search API and the Module host.
+
+pub mod auth;
+pub mod keys;
+pub mod modules;
+mod modules_api;
+mod search_api;
+pub mod sync_ws;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+
+use anyhow::Context as _;
+use axum::Router;
+use axum::routing::get;
+use ed25519_dalek::SigningKey;
+use findex_catalog::Catalog;
+use findex_engine::Engine;
+
+/// Shared Server state.
+pub struct AppState {
+    /// The Catalog. One connection behind a mutex; used only from blocking tasks.
+    pub catalog: Mutex<Catalog>,
+    /// Signs every `ServerChallenge`.
+    pub server_key: SigningKey,
+    /// The Search Engine, synced from the Catalog after every Session message.
+    pub engine: RwLock<Engine>,
+    /// Logged-in browser sessions.
+    pub sessions: auth::Sessions,
+    /// The live Agent Session per Device (one at a time).
+    pub live: sync_ws::LiveSessions,
+    /// Installed Modules (set once right after start).
+    modules: OnceLock<findex_modules::Modules>,
+}
+
+/// Server configuration.
+#[derive(Debug, Clone)]
+pub struct Config {
+    /// Folder for the Catalog and the Server Identity Key (a local disk, not a network share).
+    pub data_dir: PathBuf,
+}
+
+impl AppState {
+    /// Installed Modules; empty in safe mode.
+    pub fn modules(&self) -> &findex_modules::Modules {
+        static NONE: findex_modules::Modules = findex_modules::Modules::empty();
+        self.modules.get().unwrap_or(&NONE)
+    }
+
+    /// Opens the Catalog and the Server Identity Key in `config.data_dir`, and loads the Modules
+    /// in `<data_dir>/modules` (none when `FINDEX_SAFE_MODE=1`).
+    ///
+    /// # Errors
+    /// I/O and Catalog errors.
+    pub fn open(config: &Config) -> anyhow::Result<Arc<Self>> {
+        std::fs::create_dir_all(&config.data_dir)
+            .with_context(|| format!("create {}", config.data_dir.display()))?;
+        let catalog = Catalog::open(&config.data_dir.join("catalog.db")).context("open catalog")?;
+        let server_key = keys::load_or_create(&config.data_dir)?;
+        let engine = Engine::load(&catalog).context("load search engine")?;
+        tracing::info!(
+            entries = engine.len(),
+            names = engine.distinct_names(),
+            "search engine loaded"
+        );
+        let state = Arc::new(Self {
+            catalog: Mutex::new(catalog),
+            server_key,
+            engine: RwLock::new(engine),
+            sessions: auth::Sessions::default(),
+            live: sync_ws::LiveSessions::default(),
+            modules: OnceLock::new(),
+        });
+        if std::env::var("FINDEX_SAFE_MODE").is_ok_and(|v| v == "1") {
+            tracing::warn!("safe mode: no Modules loaded");
+        } else {
+            let core: Arc<dyn findex_modules::Core> =
+                Arc::new(modules::ServerCore(Arc::downgrade(&state)));
+            let loaded = findex_modules::Modules::load_dir(
+                &config.data_dir.join("modules"),
+                &core,
+                findex_modules::Limits::default(),
+            )?;
+            let _ = state.modules.set(loaded);
+        }
+        Ok(state)
+    }
+}
+
+/// HTTP routes.
+pub fn router(state: Arc<AppState>) -> Router {
+    Router::new()
+        .route("/api/v1/sync", get(sync_ws::handler))
+        .route("/api/v1/search", get(search_api::handler))
+        .route("/api/v1/login", axum::routing::post(auth::login))
+        .route("/api/v1/logout", axum::routing::post(auth::logout))
+        .route("/api/v1/me", get(modules_api::me))
+        .route("/api/v1/modules", get(modules_api::list))
+        .route(
+            "/api/v1/modules/{name}/settings",
+            axum::routing::put(modules_api::update),
+        )
+        .route(
+            "/api/v1/modules/{name}/{action}",
+            axum::routing::post(modules_api::set_enabled),
+        )
+        .route("/healthz", get(|| async { "ok" }))
+        .fallback(modules::http)
+        .with_state(state)
+}
