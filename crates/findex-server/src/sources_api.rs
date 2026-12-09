@@ -70,7 +70,7 @@ pub async fn handler(
                     "name": d.name,
                     "owner": d.owner,
                     "availability": if state.live.is_online(d.id.0) { "online" } else { "offline" },
-                    "state": state.live.state(d.id.0).name(),
+                    "state": shown_state(state.live.state(d.id.0), d.last_seen_ns),
                     "rate_bps": match state.live.state(d.id.0) {
                         crate::sync_ws::DeviceState::Sending(b) => Some(b * 8),
                         _ => None,
@@ -175,4 +175,49 @@ fn disk_json(d: &findex_proto::v1::DiskInfo, admin: bool) -> Value {
         "wear_percent": d.wear_percent,
         "bad_sectors": d.bad_sectors,
     })
+}
+
+/// Devices that check in periodically (phones) count as reachable this long after their last
+/// connection: Android's 15-minute jobs can be deferred by Doze, so allow a few missed rounds.
+const STANDBY: std::time::Duration = std::time::Duration::from_mins(45);
+
+/// The live state, or `standby` for a Device that isn't connected but checked in recently.
+fn shown_state(live: crate::sync_ws::DeviceState, last_seen_ns: Option<i64>) -> &'static str {
+    if live != crate::sync_ws::DeviceState::Offline {
+        return live.name();
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+        .unwrap_or(0);
+    let window = i64::try_from(STANDBY.as_nanos()).unwrap_or(i64::MAX);
+    match last_seen_ns {
+        Some(t) if now.saturating_sub(t) < window => "standby",
+        _ => "offline",
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::sync_ws::DeviceState;
+
+    #[test]
+    fn standby_only_for_recent_check_ins() {
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| i64::try_from(d.as_nanos()).unwrap_or(0));
+        let minutes = |m: i64| now - m * 60 * 1_000_000_000;
+        assert_eq!(
+            shown_state(DeviceState::Offline, Some(minutes(20))),
+            "standby"
+        );
+        assert_eq!(
+            shown_state(DeviceState::Offline, Some(minutes(60))),
+            "offline"
+        );
+        assert_eq!(shown_state(DeviceState::Offline, None), "offline");
+        assert_eq!(shown_state(DeviceState::Syncing, None), "syncing");
+    }
 }
