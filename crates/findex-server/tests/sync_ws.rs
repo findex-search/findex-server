@@ -136,6 +136,20 @@ async fn agent_handshake_and_batch_over_websocket() -> TestResult {
         "{body}"
     );
 
+    // Sources list the Device, its owner and the Volume's totals.
+    let body = http(
+        addr,
+        "GET",
+        "/api/v1/sources",
+        &[("Authorization", "Bearer fdx_test-token")],
+        "",
+    )
+    .await?;
+    assert!(
+        body.contains("\"availability\":\"online\"") && body.contains("\"items\":"),
+        "{body}"
+    );
+
     // Reconnecting with the old (empty) token is refused as a clone.
     let (mut ws2, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/v1/sync")).await?;
     let Some(server_message::Body::Challenge(c2)) = recv(&mut ws2).await?.body else {

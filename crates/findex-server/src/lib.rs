@@ -5,6 +5,7 @@ pub mod keys;
 pub mod modules;
 mod modules_api;
 mod search_api;
+mod sources_api;
 pub mod sync_ws;
 
 use std::path::PathBuf;
@@ -96,6 +97,7 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/logout", axum::routing::post(auth::logout))
         .route("/api/v1/tokens", axum::routing::post(auth::issue_token))
         .route("/api/v1/me", get(modules_api::me))
+        .route("/api/v1/sources", get(sources_api::handler))
         .route("/api/v1/modules", get(modules_api::list))
         .route(
             "/api/v1/modules/{name}/settings",
