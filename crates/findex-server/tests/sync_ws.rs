@@ -131,7 +131,8 @@ async fn agent_handshake_and_batch_over_websocket() -> TestResult {
     assert!(
         body.contains("\"total\":1")
             && body.contains("\"name\":\"notes.txt\"")
-            && body.contains("\"availability\":\"online\""),
+            && body.contains("\"availability\":\"online\"")
+            && body.contains("\"matched\":{\"folders\":0,\"items\":1,"),
         "{body}"
     );
 

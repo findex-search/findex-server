@@ -641,7 +641,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 [[package]]
 name = "findex-catalog"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.1.0#51d76f582370e298180c8f2462a73d8b83311909"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.2.0#d5be3094d8c91361f833a7dcc54246b9cbd6c4fe"
 dependencies = [
  "findex-proto",
  "rusqlite",
@@ -651,7 +651,7 @@ dependencies = [
 [[package]]
 name = "findex-engine"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.1.0#51d76f582370e298180c8f2462a73d8b83311909"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.2.0#d5be3094d8c91361f833a7dcc54246b9cbd6c4fe"
 dependencies = [
  "findex-catalog",
  "rayon",
@@ -675,7 +675,7 @@ dependencies = [
 [[package]]
 name = "findex-proto"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.1.0#51d76f582370e298180c8f2462a73d8b83311909"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.2.0#d5be3094d8c91361f833a7dcc54246b9cbd6c4fe"
 dependencies = [
  "prost",
  "prost-build",
@@ -709,7 +709,7 @@ dependencies = [
 [[package]]
 name = "findex-sync"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.1.0#51d76f582370e298180c8f2462a73d8b83311909"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.2.0#d5be3094d8c91361f833a7dcc54246b9cbd6c4fe"
 dependencies = [
  "ed25519-dalek",
  "findex-catalog",
@@ -1136,15 +1136,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "itertools"
-version = "0.15.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
-dependencies = [
- "either",
-]
-
-[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1467,7 +1458,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
 dependencies = [
  "heck",
- "itertools 0.15.0",
+ "itertools",
  "log",
  "multimap",
  "petgraph",
@@ -1486,7 +1477,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
 dependencies = [
  "anyhow",
- "itertools 0.15.0",
+ "itertools",
  "proc-macro2",
  "quote",
  "syn 2.0.119",
@@ -2541,7 +2532,7 @@ dependencies = [
  "cranelift-frontend",
  "cranelift-native",
  "gimli",
- "itertools 0.14.0",
+ "itertools",
  "log",
  "object",
  "pulley-interpreter",

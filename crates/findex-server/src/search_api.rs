@@ -1,4 +1,5 @@
-//! `GET /api/v1/search?q=&sort=name|size|date_modified&desc=0|1&offset=&count=`: JSON results.
+//! `GET /api/v1/search?q=&sort=name|size|date_modified&desc=0|1&offset=&count=`: JSON results,
+//! plus `matched` and `indexed` totals (`items`, `folders`, `size` in bytes) for a status bar.
 //!
 //! Requires a login session cookie or a Bearer API Token, and returns only the caller's Devices.
 //! The `Host` header is checked too, so a web page can't reach the API through DNS rebinding.
@@ -95,7 +96,13 @@ pub async fn handler(
             })
         })
         .collect();
-    Ok(Json(json!({ "total": result.total, "results": hits })))
+    let counts = |c: findex_engine::Counts| json!({ "items": c.items, "folders": c.folders, "size": c.size });
+    Ok(Json(json!({
+        "total": result.total,
+        "results": hits,
+        "matched": counts(result.matched),
+        "indexed": counts(result.indexed),
+    })))
 }
 
 #[cfg(test)]
