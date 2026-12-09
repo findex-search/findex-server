@@ -58,6 +58,7 @@ pub async fn handler(
                             "folders": c.folders,
                             "size": c.size,
                             "hidden": v.hidden,
+                            "volume_path": v.volume_path,
                         })
                     })
                     .collect();

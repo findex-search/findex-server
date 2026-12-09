@@ -6,14 +6,20 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::response::Response;
-use findex_proto::v1::{AgentMessage, ServerMessage};
+use findex_proto::v1::{AgentMessage, ServerMessage, agent_message};
 use findex_sync::{ServerSession, SessionError, fatal_error};
 use prost::Message as _;
 
 use crate::AppState;
 
-/// The live Session of one Device: install nonce, session id, and the signal that closes it.
-type Live = (Vec<u8>, u64, Arc<tokio::sync::Notify>);
+/// The live Session of one Device: install nonce, session id, the signal that closes it, and
+/// the queue of messages the Server sends it on its own (Transfer requests).
+type Live = (
+    Vec<u8>,
+    u64,
+    Arc<tokio::sync::Notify>,
+    tokio::sync::mpsc::Sender<ServerMessage>,
+);
 
 /// One live Session per Device, keyed by Device id.
 #[derive(Default)]
@@ -31,12 +37,17 @@ enum Claim {
 }
 
 impl LiveSessions {
-    fn claim(&self, device: i64, install_nonce: &[u8]) -> Claim {
+    fn claim(
+        &self,
+        device: i64,
+        install_nonce: &[u8],
+        out: tokio::sync::mpsc::Sender<ServerMessage>,
+    ) -> Claim {
         let id = self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let Ok(mut map) = self.0.lock() else {
             return Claim::Clone;
         };
-        if let Some((nonce, _, kick)) = map.get(&device) {
+        if let Some((nonce, _, kick, _)) = map.get(&device) {
             if nonce.as_slice() != install_nonce {
                 return Claim::Clone;
             }
@@ -44,13 +55,13 @@ impl LiveSessions {
             kick.notify_one();
         }
         let kick = Arc::new(tokio::sync::Notify::new());
-        map.insert(device, (install_nonce.to_vec(), id, Arc::clone(&kick)));
+        map.insert(device, (install_nonce.to_vec(), id, Arc::clone(&kick), out));
         Claim::Granted(id, kick)
     }
 
     fn release(&self, device: i64, session: u64) {
         if let Ok(mut map) = self.0.lock()
-            && map.get(&device).is_some_and(|(_, id, _)| *id == session)
+            && map.get(&device).is_some_and(|(_, id, _, _)| *id == session)
         {
             map.remove(&device);
         }
@@ -60,6 +71,15 @@ impl LiveSessions {
     #[must_use]
     pub fn is_online(&self, device: i64) -> bool {
         self.0.lock().is_ok_and(|m| m.contains_key(&device))
+    }
+
+    /// Queues `msg` for `device`'s live Session. False when it is offline or its queue is full.
+    pub fn send(&self, device: i64, msg: ServerMessage) -> bool {
+        let Ok(map) = self.0.lock() else {
+            return false;
+        };
+        map.get(&device)
+            .is_some_and(|(_, _, _, out)| out.try_send(msg).is_ok())
     }
 
     /// Devices with a live Session.
@@ -99,6 +119,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
     send(&mut socket, &challenge).await?;
     let mut session = Some(session);
     let mut claimed: Option<(i64, u64, Arc<tokio::sync::Notify>)> = None;
+    let (out, mut outbox) = tokio::sync::mpsc::channel::<ServerMessage>(64);
     let result = loop {
         let frame = match &claimed {
             Some((_, _, kick)) => tokio::select! {
@@ -106,6 +127,10 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
                 () = kick.notified() => {
                     tracing::info!("replaced by a newer session of the same installation");
                     break Ok(());
+                }
+                Some(m) = outbox.recv() => {
+                    send(&mut socket, &m).await?;
+                    continue;
                 }
             },
             None => socket.recv().await,
@@ -118,6 +143,16 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
             _ => continue,
         };
         let msg = AgentMessage::decode(bytes.as_ref())?;
+        // Transfer data goes straight to the response waiting for it, past the Catalog.
+        if matches!(
+            msg.body,
+            Some(agent_message::Body::TransferData(_) | agent_message::Body::TransferError(_))
+        ) {
+            if let (Some(body), Some((device, _, _))) = (msg.body, &claimed) {
+                state.transfers.deliver(*device, body);
+            }
+            continue;
+        }
         let state_for_task = Arc::clone(&state);
         let s = session
             .take()
@@ -132,7 +167,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
         if claimed.is_none()
             && let Some(device) = s.device()
         {
-            match state.live.claim(device.0, s.install_nonce()) {
+            match state.live.claim(device.0, s.install_nonce(), out.clone()) {
                 Claim::Granted(id, kick) => claimed = Some((device.0, id, kick)),
                 Claim::Clone => {
                     tracing::warn!(

@@ -1,12 +1,14 @@
 //! findex-server: Catalog, Agent sync endpoint, search API and the Module host.
 
 pub mod auth;
+mod content_api;
 pub mod keys;
 pub mod modules;
 mod modules_api;
 mod search_api;
 mod sources_api;
 pub mod sync_ws;
+pub mod transfers;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -30,6 +32,8 @@ pub struct AppState {
     pub sessions: auth::Sessions,
     /// The live Agent Session per Device (one at a time).
     pub live: sync_ws::LiveSessions,
+    /// Relay Transfers waiting for Agent data.
+    pub transfers: transfers::Transfers,
     /// Installed Modules (set once right after start).
     modules: OnceLock<findex_modules::Modules>,
 }
@@ -70,6 +74,7 @@ impl AppState {
             engine: RwLock::new(engine),
             sessions: auth::Sessions::default(),
             live: sync_ws::LiveSessions::default(),
+            transfers: transfers::Transfers::default(),
             modules: OnceLock::new(),
         });
         if std::env::var("FINDEX_SAFE_MODE").is_ok_and(|v| v == "1") {
@@ -98,6 +103,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/tokens", axum::routing::post(auth::issue_token))
         .route("/api/v1/me", get(modules_api::me))
         .route("/api/v1/sources", get(sources_api::handler))
+        .route(
+            "/api/v1/entries/{device}/{volume}/{local_id}/content",
+            get(content_api::handler),
+        )
         .route(
             "/api/v1/sources/hidden",
             axum::routing::post(sources_api::set_hidden),

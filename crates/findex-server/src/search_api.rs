@@ -101,6 +101,8 @@ pub async fn handler(
         .map(|(h, online)| {
             json!({
                 "device": h.device, "parent_path": h.parent_path, "name": h.name,
+                "id": [h.device_id, h.volume_id, h.local_id],
+                "volume_parent_path": h.volume_parent_path,
                 "folder": h.folder, "size": h.size, "date_modified_ns": h.mtime_ns,
                 "availability": if online { "online" } else { "offline" },
             })
