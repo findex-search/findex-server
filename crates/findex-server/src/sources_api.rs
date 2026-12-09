@@ -57,6 +57,7 @@ pub async fn handler(
                             "items": c.items,
                             "folders": c.folders,
                             "size": c.size,
+                            "hidden": v.hidden,
                         })
                     })
                     .collect();
@@ -76,4 +77,67 @@ pub async fn handler(
     })
     .await
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+}
+
+/// `POST /api/v1/sources/hidden` with `{"device_id", "volume_id", "hidden"}`: hides a Volume from
+/// search (or shows it again). Allowed for the Device's owner and admins. Indexing itself is
+/// decided by the Agent on that Device, not here.
+pub async fn set_hidden(
+    State(state): State<Arc<AppState>>,
+    headers: HeaderMap,
+    body: axum::body::Bytes,
+) -> StatusCode {
+    let json = headers
+        .get(axum::http::header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("application/json"));
+    let bearer = headers.contains_key(axum::http::header::AUTHORIZATION);
+    // A cookie session must come from our own page: JSON forces a CORS preflight, Origin is checked.
+    if !crate::search_api::host_allowed(&headers)
+        || !json
+        || (!bearer && !crate::modules_api::same_origin(&headers))
+    {
+        return StatusCode::FORBIDDEN;
+    }
+    let Ok(req) = serde_json::from_slice::<Value>(&body) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    let (Some(device), Some(volume), Some(hidden)) = (
+        req.get("device_id").and_then(Value::as_i64),
+        req.get("volume_id").and_then(Value::as_i64),
+        req.get("hidden").and_then(Value::as_bool),
+    ) else {
+        return StatusCode::BAD_REQUEST;
+    };
+    tokio::task::spawn_blocking(move || {
+        let Some(user) = crate::auth::authenticate(&state, &headers) else {
+            return StatusCode::UNAUTHORIZED;
+        };
+        let Ok(catalog) = state.catalog.lock() else {
+            return StatusCode::INTERNAL_SERVER_ERROR;
+        };
+        let device = findex_catalog::DeviceId(device);
+        let allowed = catalog.is_admin(user).unwrap_or(false)
+            || catalog.device_owner(device).ok().flatten() == Some(user);
+        if !allowed {
+            return StatusCode::FORBIDDEN;
+        }
+        match catalog.set_volume_hidden(device, volume, hidden) {
+            Ok(true) => {}
+            Ok(false) => return StatusCode::NOT_FOUND,
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR,
+        }
+        let refreshed = state
+            .engine
+            .write()
+            .map_err(|_| ())
+            .and_then(|mut e| e.refresh_meta(&catalog).map_err(|_| ()));
+        if refreshed.is_ok() {
+            StatusCode::NO_CONTENT
+        } else {
+            StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })
+    .await
+    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }

@@ -98,6 +98,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/tokens", axum::routing::post(auth::issue_token))
         .route("/api/v1/me", get(modules_api::me))
         .route("/api/v1/sources", get(sources_api::handler))
+        .route(
+            "/api/v1/sources/hidden",
+            axum::routing::post(sources_api::set_hidden),
+        )
         .route("/api/v1/modules", get(modules_api::list))
         .route(
             "/api/v1/modules/{name}/settings",

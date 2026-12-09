@@ -19,7 +19,7 @@ use crate::AppState;
 
 /// True when the request comes from this origin: `Origin`, if sent, names exactly the `Host`
 /// (port included), and the browser doesn't report a cross-site or same-site request.
-fn same_origin(headers: &HeaderMap) -> bool {
+pub(crate) fn same_origin(headers: &HeaderMap) -> bool {
     let get = |h: header::HeaderName| headers.get(h).and_then(|v| v.to_str().ok());
     let fetch_site_ok = headers
         .get("sec-fetch-site")

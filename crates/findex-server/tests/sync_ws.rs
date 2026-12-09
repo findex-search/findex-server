@@ -150,6 +150,20 @@ async fn agent_handshake_and_batch_over_websocket() -> TestResult {
         "{body}"
     );
 
+    // Hiding the Volume removes its Entries from search; showing it brings them back.
+    let hide = |on: bool| format!(r#"{{"device_id":1,"volume_id":1,"hidden":{on}}}"#);
+    let auth = [
+        ("Authorization", "Bearer fdx_test-token"),
+        ("Content-Type", "application/json"),
+    ];
+    let reply = http(addr, "POST", "/api/v1/sources/hidden", &auth, &hide(true)).await?;
+    assert!(reply.starts_with("HTTP/1.1 204"), "{reply}");
+    let body = http(addr, "GET", "/api/v1/search?q=NOTES", &auth[..1], "").await?;
+    assert!(body.contains("\"total\":0"), "{body}");
+    http(addr, "POST", "/api/v1/sources/hidden", &auth, &hide(false)).await?;
+    let body = http(addr, "GET", "/api/v1/search?q=NOTES", &auth[..1], "").await?;
+    assert!(body.contains("\"total\":1"), "{body}");
+
     // Reconnecting with the old (empty) token is refused as a clone.
     let (mut ws2, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/api/v1/sync")).await?;
     let Some(server_message::Body::Challenge(c2)) = recv(&mut ws2).await?.body else {
