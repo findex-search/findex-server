@@ -146,10 +146,18 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
         // Transfer data goes straight to the response waiting for it, past the Catalog.
         if matches!(
             msg.body,
-            Some(agent_message::Body::TransferData(_) | agent_message::Body::TransferError(_))
+            Some(
+                agent_message::Body::TransferData(_)
+                    | agent_message::Body::TransferError(_)
+                    | agent_message::Body::Thumbnail(_)
+            )
         ) {
-            if let (Some(body), Some((device, _, _))) = (msg.body, &claimed) {
-                state.transfers.deliver(*device, body);
+            match (msg.body, &claimed) {
+                (Some(agent_message::Body::Thumbnail(t)), Some((device, _, _))) => {
+                    state.thumbs.deliver(*device, t);
+                }
+                (Some(body), Some((device, _, _))) => state.transfers.deliver(*device, body),
+                _ => {}
             }
             continue;
         }

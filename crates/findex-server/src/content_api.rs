@@ -156,15 +156,15 @@ fn window(id: u64, credit: u64) -> ServerMessage {
 }
 
 /// The Entry to send: its full path, name, size and modification time.
-struct Wanted {
-    path: String,
-    name: String,
-    size: u64,
-    mtime_ns: Option<i64>,
+pub(crate) struct Wanted {
+    pub(crate) path: String,
+    pub(crate) name: String,
+    pub(crate) size: u64,
+    pub(crate) mtime_ns: Option<i64>,
 }
 
 /// Checks the caller may read the Entry and looks it up.
-fn lookup(
+pub(crate) fn lookup(
     state: &AppState,
     headers: &HeaderMap,
     (device, volume, local_id): (i64, i64, i64),

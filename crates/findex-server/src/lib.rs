@@ -8,6 +8,7 @@ mod modules_api;
 mod search_api;
 mod sources_api;
 pub mod sync_ws;
+pub mod thumbs_api;
 pub mod transfers;
 
 use std::path::PathBuf;
@@ -34,6 +35,8 @@ pub struct AppState {
     pub live: sync_ws::LiveSessions,
     /// Relay Transfers waiting for Agent data.
     pub transfers: transfers::Transfers,
+    /// Live Thumbnails: cache and requests waiting for Agents.
+    pub thumbs: thumbs_api::Thumbs,
     /// Installed Modules (set once right after start).
     modules: OnceLock<findex_modules::Modules>,
 }
@@ -75,6 +78,7 @@ impl AppState {
             sessions: auth::Sessions::default(),
             live: sync_ws::LiveSessions::default(),
             transfers: transfers::Transfers::default(),
+            thumbs: thumbs_api::Thumbs::default(),
             modules: OnceLock::new(),
         });
         if std::env::var("FINDEX_SAFE_MODE").is_ok_and(|v| v == "1") {
@@ -106,6 +110,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route(
             "/api/v1/entries/{device}/{volume}/{local_id}/content",
             get(content_api::handler),
+        )
+        .route(
+            "/api/v1/entries/{device}/{volume}/{local_id}/thumbnail",
+            get(thumbs_api::handler),
         )
         .route(
             "/api/v1/sources/hidden",
