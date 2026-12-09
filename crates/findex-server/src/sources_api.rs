@@ -59,6 +59,7 @@ pub async fn handler(
                             "size": c.size,
                             "hidden": v.hidden,
                             "volume_path": v.volume_path,
+                            "index_roots": v.index_roots,
                         })
                     })
                     .collect();
