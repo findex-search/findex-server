@@ -193,7 +193,7 @@ pub(crate) async fn handler(
         Some(Cached::Missing) => return plain(StatusCode::NOT_FOUND, "no thumbnail"),
         None => {}
     }
-    if !state.live.is_online(device) {
+    if !crate::wake::ensure_online(&state, device).await {
         return plain(StatusCode::SERVICE_UNAVAILABLE, "the device is offline");
     }
     let id = state.thumbs.next.fetch_add(1, Ordering::Relaxed) + 1;

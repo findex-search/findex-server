@@ -10,6 +10,7 @@ mod sources_api;
 pub mod sync_ws;
 pub mod thumbs_api;
 pub mod transfers;
+pub mod wake;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -37,6 +38,8 @@ pub struct AppState {
     pub transfers: transfers::Transfers,
     /// Live Thumbnails: cache and requests waiting for Agents.
     pub thumbs: thumbs_api::Thumbs,
+    /// Recent wake-ups of Devices (`UnifiedPush`).
+    pub wakes: wake::Wakes,
     /// Installed Modules (set once right after start).
     modules: OnceLock<findex_modules::Modules>,
 }
@@ -79,6 +82,7 @@ impl AppState {
             live: sync_ws::LiveSessions::default(),
             transfers: transfers::Transfers::default(),
             thumbs: thumbs_api::Thumbs::default(),
+            wakes: wake::Wakes::default(),
             modules: OnceLock::new(),
         });
         if std::env::var("FINDEX_SAFE_MODE").is_ok_and(|v| v == "1") {

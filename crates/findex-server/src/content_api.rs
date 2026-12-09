@@ -235,7 +235,8 @@ pub async fn handler(
         Err(_) => return plain(StatusCode::INTERNAL_SERVER_ERROR, "lookup failed"),
     };
     let (device, volume, local_id) = ids;
-    if !state.live.is_online(device) {
+    // A phone in standby gets woken (UnifiedPush) and has a few seconds to connect.
+    if !crate::wake::ensure_online(&state, device).await {
         return plain(
             StatusCode::SERVICE_UNAVAILABLE,
             "the device is offline; files can only be opened while it is connected",
