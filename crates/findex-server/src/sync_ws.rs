@@ -235,6 +235,10 @@ async fn send(socket: &mut WebSocket, msg: &ServerMessage) -> anyhow::Result<()>
     Ok(())
 }
 
+/// How long a Session may stay silent before it counts as gone (Agents ping every 30–60 s; a
+/// Reconcile sends a Batch at least every few thousand Entries).
+const IDLE: std::time::Duration = std::time::Duration::from_secs(180);
+
 async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> {
     let (session, challenge) = ServerSession::start(&state.server_key, env!("CARGO_PKG_VERSION"))?;
     send(&mut socket, &challenge).await?;
@@ -242,9 +246,15 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
     let mut claimed: Option<(i64, u64, Arc<tokio::sync::Notify>)> = None;
     let (out, mut outbox) = tokio::sync::mpsc::channel::<ServerMessage>(64);
     let result = loop {
+        // Agents send something (a ping at least) every minute; a connection silent for longer
+        // is half-open (a sleeping laptop, a phone off Wi-Fi) and must stop counting as online.
+        let recv = tokio::time::timeout(IDLE, socket.recv());
         let frame = match &claimed {
             Some((_, _, kick)) => tokio::select! {
-                f = socket.recv() => f,
+                f = recv => if let Ok(f) = f { f } else {
+                    tracing::info!("no frame for {} s; dropping the session", IDLE.as_secs());
+                    break Ok(());
+                },
                 () = kick.notified() => {
                     tracing::info!("replaced by a newer session of the same installation");
                     break Ok(());
@@ -254,7 +264,10 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
                     continue;
                 }
             },
-            None => socket.recv().await,
+            None => match recv.await {
+                Ok(f) => f,
+                Err(_) => break Ok(()),
+            },
         };
         let Some(frame) = frame else { break Ok(()) };
         let bytes = match frame? {
