@@ -641,9 +641,10 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 [[package]]
 name = "findex-catalog"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.9.0#7542c6c60f7fa902f702b5abdbe193d64cca6665"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.10.0#9fea1d24ac5e79633ad8c02276f28a9ac10de7b7"
 dependencies = [
  "findex-proto",
+ "prost",
  "rusqlite",
  "thiserror",
 ]
@@ -651,7 +652,7 @@ dependencies = [
 [[package]]
 name = "findex-engine"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.9.0#7542c6c60f7fa902f702b5abdbe193d64cca6665"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.10.0#9fea1d24ac5e79633ad8c02276f28a9ac10de7b7"
 dependencies = [
  "findex-catalog",
  "rayon",
@@ -676,7 +677,7 @@ dependencies = [
 [[package]]
 name = "findex-proto"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.9.0#7542c6c60f7fa902f702b5abdbe193d64cca6665"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.10.0#9fea1d24ac5e79633ad8c02276f28a9ac10de7b7"
 dependencies = [
  "prost",
  "prost-build",
@@ -710,7 +711,7 @@ dependencies = [
 [[package]]
 name = "findex-sync"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.9.0#7542c6c60f7fa902f702b5abdbe193d64cca6665"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.10.0#9fea1d24ac5e79633ad8c02276f28a9ac10de7b7"
 dependencies = [
  "ed25519-dalek",
  "findex-catalog",

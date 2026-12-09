@@ -60,6 +60,7 @@ pub async fn handler(
                             "hidden": v.hidden,
                             "volume_path": v.volume_path,
                             "index_roots": v.index_roots,
+                            "disk": v.disk.as_ref().map(|d| disk_json(d, admin)),
                         })
                     })
                     .collect();
@@ -142,4 +143,24 @@ pub async fn set_hidden(
     })
     .await
     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// A Volume's disk details for Sources. Serial numbers identify hardware, so only admins see them.
+fn disk_json(d: &findex_proto::v1::DiskInfo, admin: bool) -> Value {
+    let text = |s: &str| (!s.is_empty()).then(|| s.to_owned());
+    json!({
+        "label": text(&d.label),
+        "total_bytes": (d.total_bytes > 0).then_some(d.total_bytes),
+        "free_bytes": (d.total_bytes > 0).then_some(d.free_bytes),
+        "model": text(&d.model),
+        "serial": if admin { text(&d.serial) } else { None },
+        "bus": text(&d.bus),
+        "usb_speed_mbps": (d.usb_speed_mbps > 0).then_some(d.usb_speed_mbps),
+        "port": text(&d.port),
+        "removable": d.removable,
+        "rotational": d.rotational,
+        "health": text(&d.health),
+        "temperature_c": d.temperature_c,
+        "device": text(&d.device),
+    })
 }
