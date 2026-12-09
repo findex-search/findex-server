@@ -33,6 +33,7 @@ fn parse(params: &HashMap<String, String>) -> Query {
         offset: num("offset", 0),
         count: num("count", 100),
         owner: None,
+        now_ns: None,
     }
 }
 
@@ -60,29 +61,38 @@ pub async fn handler(
     State(state): State<Arc<AppState>>,
     headers: HeaderMap,
     QueryParams(params): QueryParams<HashMap<String, String>>,
-) -> Result<Json<Value>, StatusCode> {
+) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let status = |code: StatusCode| (code, Json(json!({})));
     if !host_allowed(&headers) {
-        return Err(StatusCode::FORBIDDEN);
+        return Err(status(StatusCode::FORBIDDEN));
     }
     let mut query = parse(&params);
     let result = tokio::task::spawn_blocking(move || {
         // Every search runs as a User and only sees that User's Devices.
-        let user = crate::auth::authenticate(&state, &headers).ok_or(StatusCode::UNAUTHORIZED)?;
+        let user =
+            crate::auth::authenticate(&state, &headers).ok_or(status(StatusCode::UNAUTHORIZED))?;
         query.owner = Some(user);
         let result = state
             .engine
             .read()
-            .map(|engine| engine.search(&query))
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            .map_err(|_| status(StatusCode::INTERNAL_SERVER_ERROR))?
+            .search(&query)
+            // A Query the user can fix: 400 with the reason, shown in the UI.
+            .map_err(|e| {
+                (
+                    StatusCode::BAD_REQUEST,
+                    Json(json!({ "error": e.to_string() })),
+                )
+            })?;
         let online: Vec<bool> = result
             .hits
             .iter()
             .map(|h| state.live.is_online(h.device_id))
             .collect();
-        Ok::<_, StatusCode>((result, online))
+        Ok::<_, (StatusCode, Json<Value>)>((result, online))
     })
     .await
-    .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)??;
+    .map_err(|_| status(StatusCode::INTERNAL_SERVER_ERROR))??;
     let (result, online) = result;
     let hits: Vec<Value> = result
         .hits

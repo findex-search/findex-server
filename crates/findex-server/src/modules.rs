@@ -47,22 +47,35 @@ pub struct ServerCore(pub(crate) Weak<AppState>);
 /// Turns a findex Protocol Query into an engine Query. Refuses what the engine can't honour yet,
 /// instead of returning results that look right but aren't.
 fn to_engine(request: &QueryRequest, owner: i64) -> Result<Query, String> {
-    let unsupported = |o: &MatchOptions| {
-        o.match_case
-            || o.match_whole_word
-            || o.match_path
-            || o.regex
-            || o.match_prefix
-            || o.match_suffix
-            || o.ignore_punctuation
-            || o.ignore_whitespace
+    // Match options become global modifiers of findex Query Syntax (`?case:` …).
+    let prefix = |o: Option<&MatchOptions>| {
+        let Some(o) = o else {
+            return String::new();
+        };
+        [
+            (o.match_case, "?case:"),
+            (o.match_whole_word, "?ww:"),
+            (o.match_path, "?path:"),
+            (o.regex, "?regex:"),
+            (o.match_prefix, "?prefix:"),
+            (o.match_suffix, "?suffix:"),
+        ]
+        .iter()
+        .filter(|(on, _)| *on)
+        .fold(String::new(), |mut out, (_, m)| {
+            out.push_str(m);
+            out.push(' ');
+            out
+        })
     };
-    if request.options.as_ref().is_some_and(unsupported)
-        || request.filter_options.as_ref().is_some_and(unsupported)
-    {
+    let (query_mods, filter_mods) = (
+        prefix(request.options.as_ref()),
+        prefix(request.filter_options.as_ref()),
+    );
+    // Global modifiers apply to everything after them, so they can't differ between the two parts.
+    if !filter_mods.is_empty() && filter_mods != query_mods {
         return Err(
-            "match options (case, whole word, path, regex, prefix, suffix) aren't supported yet"
-                .into(),
+            "Filter match options that differ from the Query's aren't supported yet".into(),
         );
     }
     let sort = match request.sort() {
@@ -76,8 +89,8 @@ fn to_engine(request: &QueryRequest, owner: i64) -> Result<Query, String> {
             ));
         }
     };
-    // A filter narrows the Query: with plain terms (all must match), that's the same as adding them.
-    let text = format!("{} {}", request.query, request.filter)
+    // A filter narrows the Query: AND is the loosest operator, so appending it does exactly that.
+    let text = format!("{query_mods}{} {}", request.query, request.filter)
         .trim()
         .to_owned();
     Ok(Query {
@@ -87,6 +100,7 @@ fn to_engine(request: &QueryRequest, owner: i64) -> Result<Query, String> {
         offset: usize::try_from(request.offset).unwrap_or(usize::MAX),
         count: usize::try_from(request.count).unwrap_or(0),
         owner: Some(owner),
+        now_ns: None,
     })
 }
 
@@ -98,7 +112,8 @@ impl Core for ServerCore {
             .engine
             .read()
             .map_err(|_| "search engine unavailable")?
-            .search(&query);
+            .search(&query)
+            .map_err(|e| e.to_string())?;
         let results = result
             .hits
             .into_iter()
