@@ -61,6 +61,7 @@ pub async fn handler(
                             "volume_path": v.volume_path,
                             "index_roots": v.index_roots,
                             "disk": v.disk.as_ref().map(|d| disk_json(d, admin)),
+                            "last_synced_ns": v.last_synced_ns,
                         })
                     })
                     .collect();
@@ -69,9 +70,15 @@ pub async fn handler(
                     "name": d.name,
                     "owner": d.owner,
                     "availability": if state.live.is_online(d.id.0) { "online" } else { "offline" },
+                    "state": state.live.state(d.id.0).name(),
+                    "rate_bps": match state.live.state(d.id.0) {
+                        crate::sync_ws::DeviceState::Sending(b) => Some(b * 8),
+                        _ => None,
+                    },
                     "revoked": d.revoked,
                     "created_ns": d.created_ns,
                     "last_seen_ns": d.last_seen_ns,
+                    "last_synced_ns": d.volumes.iter().filter_map(|v| v.last_synced_ns).max(),
                     "volumes": volumes,
                 })
             })
@@ -162,5 +169,10 @@ fn disk_json(d: &findex_proto::v1::DiskInfo, admin: bool) -> Value {
         "health": text(&d.health),
         "temperature_c": d.temperature_c,
         "device": text(&d.device),
+        "firmware": text(&d.firmware),
+        "power_on_hours": d.power_on_hours,
+        "power_cycles": d.power_cycles,
+        "wear_percent": d.wear_percent,
+        "bad_sectors": d.bad_sectors,
     })
 }
