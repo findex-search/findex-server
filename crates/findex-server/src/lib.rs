@@ -5,6 +5,7 @@ mod content_api;
 pub mod keys;
 pub mod modules;
 mod modules_api;
+mod prefs_api;
 mod search_api;
 mod sources_api;
 pub mod sync_ws;
@@ -111,6 +112,10 @@ pub fn router(state: Arc<AppState>) -> Router {
         .route("/api/v1/tokens", axum::routing::post(auth::issue_token))
         .route("/api/v1/me", get(modules_api::me))
         .route("/api/v1/sources", get(sources_api::handler))
+        .route(
+            "/api/v1/prefs/{key}",
+            get(prefs_api::get).put(prefs_api::put),
+        )
         .route(
             "/api/v1/entries/{device}/{volume}/{local_id}/content",
             get(content_api::handler),
