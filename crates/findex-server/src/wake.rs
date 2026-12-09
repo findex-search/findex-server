@@ -70,3 +70,16 @@ pub async fn ensure_online(state: &Arc<AppState>, device: i64) -> bool {
     }
     false
 }
+
+/// Sends `msgs` to the Device; if its Session turned out to be dead, wakes it and tries once more.
+pub async fn send_waking(
+    state: &Arc<AppState>,
+    device: i64,
+    msgs: &[findex_proto::v1::ServerMessage],
+) -> bool {
+    let send_all = || msgs.iter().all(|m| state.live.send(device, m.clone()));
+    if send_all() {
+        return true;
+    }
+    !state.live.is_online(device) && ensure_online(state, device).await && send_all()
+}

@@ -267,10 +267,11 @@ pub async fn handler(
         expected_date_modified_ns: wanted.mtime_ns,
         path_hint: wanted.path,
     };
-    let sent = state.live.send(
-        device,
+    let msgs = [
         message(id, server_message::Body::TransferRequest(request)),
-    ) && state.live.send(device, window(id, WINDOW));
+        window(id, WINDOW),
+    ];
+    let sent = crate::wake::send_waking(&state, device, &msgs).await;
     if !sent {
         return plain(StatusCode::SERVICE_UNAVAILABLE, "the device is busy");
     }

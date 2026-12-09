@@ -121,12 +121,24 @@ impl LiveSessions {
     }
 
     /// Queues `msg` for `device`'s live Session. False when it is offline or its queue is full.
+    /// A Session whose task is gone (the Device dropped off without closing) is forgotten, so the
+    /// Device counts as offline (and can be woken) instead of busy.
     pub fn send(&self, device: i64, msg: ServerMessage) -> bool {
-        let Ok(map) = self.0.lock() else {
+        let Ok(mut map) = self.0.lock() else {
             return false;
         };
-        map.get(&device)
-            .is_some_and(|(_, _, _, out)| out.try_send(msg).is_ok())
+        let result = match map.get(&device) {
+            Some((_, _, _, out)) => out.try_send(msg),
+            None => return false,
+        };
+        match result {
+            Ok(()) => true,
+            Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {
+                map.remove(&device);
+                false
+            }
+            Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => false,
+        }
     }
 
     fn activity(&self, device: i64, f: impl FnOnce(&mut Activity)) {

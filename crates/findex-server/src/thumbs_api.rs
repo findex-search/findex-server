@@ -215,7 +215,7 @@ pub(crate) async fn handler(
         body: Some(server_message::Body::ThumbnailRequest(request)),
         stream: id,
     };
-    if !state.live.send(device, msg) {
+    if !crate::wake::send_waking(&state, device, std::slice::from_ref(&msg)).await {
         state.thumbs.forget(id);
         return plain(StatusCode::SERVICE_UNAVAILABLE, "the device is busy");
     }
