@@ -54,7 +54,7 @@ async fn admin(state: &Arc<AppState>, headers: &HeaderMap, changes: bool) -> Res
     let headers = headers.clone();
     let checked = tokio::task::spawn_blocking(move || {
         let user = crate::auth::session_user(&state, &headers)?;
-        let admin = state.catalog.lock().ok()?.is_admin(user).ok()?;
+        let admin = state.read()?.is_admin(user).ok()?;
         Some((user, admin))
     })
     .await
@@ -128,7 +128,7 @@ pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
     let found = tokio::task::spawn_blocking(move || {
         let user = crate::auth::authenticate(&state, &headers)?;
         let session = crate::auth::session_user(&state, &headers) == Some(user);
-        let catalog = state.catalog.lock().ok()?;
+        let catalog = state.read()?;
         let name = catalog.user_name(user).ok()??;
         let admin = catalog.is_admin(user).ok()?;
         Some((name, admin, session))

@@ -21,10 +21,7 @@ pub async fn handler(
     tokio::task::spawn_blocking(move || {
         let user = crate::auth::authenticate(&state, &headers).ok_or(StatusCode::UNAUTHORIZED)?;
         let (admin, devices) = {
-            let catalog = state
-                .catalog
-                .lock()
-                .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+            let catalog = state.read().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
             let admin = catalog
                 .is_admin(user)
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;

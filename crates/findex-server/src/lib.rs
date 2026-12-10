@@ -27,6 +27,9 @@ use findex_engine::Engine;
 pub struct AppState {
     /// The Catalog. One connection behind a mutex; used only from blocking tasks.
     pub catalog: Mutex<Catalog>,
+    /// A second connection for reads (logins, Sources, preferences, lookups). SQLite in WAL mode
+    /// lets it read while a sync writes, so requests never wait for a Batch to be applied.
+    reader: Mutex<Catalog>,
     /// Signs every `ServerChallenge`.
     pub server_key: SigningKey,
     /// The Search Engine, synced from the Catalog after every Session message.
@@ -53,6 +56,12 @@ pub struct Config {
 }
 
 impl AppState {
+    /// The read connection. Use it for anything that doesn't write, so requests don't wait
+    /// behind sync Batches holding [`AppState::catalog`].
+    pub fn read(&self) -> Option<std::sync::MutexGuard<'_, Catalog>> {
+        self.reader.lock().ok()
+    }
+
     /// Installed Modules; empty in safe mode.
     pub fn modules(&self) -> &findex_modules::Modules {
         static NONE: findex_modules::Modules = findex_modules::Modules::empty();
@@ -67,7 +76,9 @@ impl AppState {
     pub fn open(config: &Config) -> anyhow::Result<Arc<Self>> {
         std::fs::create_dir_all(&config.data_dir)
             .with_context(|| format!("create {}", config.data_dir.display()))?;
-        let catalog = Catalog::open(&config.data_dir.join("catalog.db")).context("open catalog")?;
+        let path = config.data_dir.join("catalog.db");
+        let catalog = Catalog::open(&path).context("open catalog")?;
+        let reader = Catalog::open(&path).context("open catalog for reading")?;
         let server_key = keys::load_or_create(&config.data_dir)?;
         let engine = Engine::load(&catalog).context("load search engine")?;
         tracing::info!(
@@ -77,6 +88,7 @@ impl AppState {
         );
         let state = Arc::new(Self {
             catalog: Mutex::new(catalog),
+            reader: Mutex::new(reader),
             server_key,
             engine: RwLock::new(engine),
             sessions: auth::Sessions::default(),

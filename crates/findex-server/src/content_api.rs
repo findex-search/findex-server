@@ -173,7 +173,7 @@ pub(crate) fn lookup(
         .ok_or_else(|| plain(StatusCode::UNAUTHORIZED, "log in first"))?;
     let failed = |()| plain(StatusCode::INTERNAL_SERVER_ERROR, "catalog error");
     let allowed = {
-        let catalog = state.catalog.lock().map_err(|_| failed(()))?;
+        let catalog = state.read().ok_or_else(|| failed(()))?;
         catalog.is_admin(user).map_err(|_| failed(()))?
             || catalog
                 .device_owner(findex_catalog::DeviceId(device))

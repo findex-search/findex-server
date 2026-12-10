@@ -14,11 +14,11 @@ anyhow = "1.0.105"
 argon2 = "0.6.0"
 axum = { version = "0.8.9", features = ["ws"] }
 ed25519-dalek = "3.0.0"
-findex-catalog = { git = "https://github.com/findex-search/findex-core", tag = "v0.14.0" }
+findex-catalog = { git = "https://github.com/findex-search/findex-core", tag = "v0.16.0" }
 findex-modules = { version = "0.0.0", path = "../findex-modules" }
-findex-engine = { git = "https://github.com/findex-search/findex-core", tag = "v0.14.0" }
-findex-proto = { git = "https://github.com/findex-search/findex-core", tag = "v0.14.0" }
-findex-sync = { git = "https://github.com/findex-search/findex-core", tag = "v0.14.0" }
+findex-engine = { git = "https://github.com/findex-search/findex-core", tag = "v0.16.0" }
+findex-proto = { git = "https://github.com/findex-search/findex-core", tag = "v0.16.0" }
+findex-sync = { git = "https://github.com/findex-search/findex-core", tag = "v0.16.0" }
 futures-util = "0.3.34"
 getrandom = "0.4.4"
 prost = "0.14.6"

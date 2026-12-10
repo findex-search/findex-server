@@ -23,7 +23,7 @@ pub async fn ensure_online(state: &Arc<AppState>, device: i64) -> bool {
     }
     let s = Arc::clone(state);
     let endpoint = tokio::task::spawn_blocking(move || {
-        s.catalog.lock().ok().and_then(|c| {
+        s.read().and_then(|c| {
             c.push_endpoint(findex_catalog::DeviceId(device))
                 .ok()
                 .flatten()

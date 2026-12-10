@@ -34,10 +34,7 @@ pub async fn get(
     }
     let r = tokio::task::spawn_blocking(move || {
         let user = crate::auth::authenticate(&state, &headers).ok_or(StatusCode::UNAUTHORIZED)?;
-        let catalog = state
-            .catalog
-            .lock()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
+        let catalog = state.read().ok_or(StatusCode::INTERNAL_SERVER_ERROR)?;
         catalog
             .user_pref(user, &key)
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)

@@ -156,7 +156,7 @@ impl Core for ServerCore {
     /// User's password: the secret must be one of that User's API Tokens.
     fn login(&self, user: &str, token: &str) -> Option<i64> {
         let state = self.0.upgrade()?;
-        let catalog = state.catalog.lock().ok()?;
+        let catalog = state.read()?;
         let owner = catalog
             .user_by_token(&crate::auth::secret_hash(token.trim()))
             .ok()??;

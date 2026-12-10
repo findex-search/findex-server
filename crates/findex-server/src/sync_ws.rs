@@ -357,11 +357,19 @@ fn handle(
             let locked = started.elapsed();
             let result = s.handle(&mut catalog, msg, now_ns());
             let applied = started.elapsed();
-            if result.is_ok()
-                && let Ok(mut engine) = state.engine.write()
-                && let Err(e) = engine.sync(&catalog)
-            {
-                tracing::error!(error = %e, "search engine sync failed");
+            if result.is_ok() {
+                // Read the changes under the engine's read lock (searches keep running), then
+                // apply them under a short write lock.
+                let pending = state.engine.read().map_err(|_| ()).and_then(|e| {
+                    e.pending(&catalog).map_err(|e| {
+                        tracing::error!(error = %e, "search engine sync failed");
+                    })
+                });
+                if let Ok(p) = pending
+                    && let Ok(mut engine) = state.engine.write()
+                {
+                    engine.apply(p);
+                }
             }
             let total = started.elapsed();
             if total > SLOW_MESSAGE {

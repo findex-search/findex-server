@@ -180,7 +180,7 @@ pub fn authenticate(state: &AppState, headers: &HeaderMap) -> Option<i64> {
         .and_then(|v| v.to_str().ok())
         .and_then(|v| v.strip_prefix("Bearer "))
     {
-        let catalog = state.catalog.lock().ok()?;
+        let catalog = state.read()?;
         return catalog
             .user_by_token(&secret_hash(token.trim()))
             .ok()
@@ -198,7 +198,7 @@ fn set_cookie(value: &str, max_age: u64) -> Option<HeaderValue> {
 
 /// The User id when `user` exists and `password` is right. Blocking (Argon2 and the Catalog).
 pub fn check_password(state: &AppState, user: &str, password: &str) -> Option<i64> {
-    let stored = state.catalog.lock().ok()?.password_of(user).ok()?;
+    let stored = state.read()?.password_of(user).ok()?;
     let Some((user_id, hash)) = stored else {
         // Same Argon2 work for unknown users, so timing doesn't reveal which users exist.
         let _ = verify_password(password, &DUMMY_HASH);
