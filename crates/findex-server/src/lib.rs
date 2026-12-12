@@ -3,6 +3,7 @@
 pub mod auth;
 mod content_api;
 pub mod keys;
+pub mod login_sessions;
 pub mod modules;
 mod modules_api;
 mod prefs_api;
@@ -34,8 +35,8 @@ pub struct AppState {
     pub server_key: SigningKey,
     /// The Search Engine, synced from the Catalog after every Session message.
     pub engine: RwLock<Engine>,
-    /// Logged-in browser sessions.
-    pub sessions: auth::Sessions,
+    /// Logged-in browser sessions, persisted in the data directory.
+    pub sessions: login_sessions::LoginSessions,
     /// The live Agent Session per Device (one at a time).
     pub live: sync_ws::LiveSessions,
     /// Relay Transfers waiting for Agent data.
@@ -91,7 +92,9 @@ impl AppState {
             reader: Mutex::new(reader),
             server_key,
             engine: RwLock::new(engine),
-            sessions: auth::Sessions::default(),
+            sessions: login_sessions::LoginSessions::load(
+                config.data_dir.join(login_sessions::FILE),
+            ),
             live: sync_ws::LiveSessions::default(),
             transfers: transfers::Transfers::default(),
             thumbs: thumbs_api::Thumbs::default(),

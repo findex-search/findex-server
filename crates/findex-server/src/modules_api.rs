@@ -120,7 +120,8 @@ fn describe(m: &Module) -> Value {
 }
 
 /// `GET /api/v1/me`: the logged-in User's name and whether the Web UI should offer
-/// administration. 401 without a login.
+/// administration. 401 without a login. The Web UI asks on every load, so this is also where a
+/// login session slides: when it is due for renewal, the cookie comes back with a fresh `Max-Age`.
 pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Response {
     if !crate::search_api::host_allowed(&headers) {
         return StatusCode::FORBIDDEN.into_response();
@@ -128,18 +129,25 @@ pub async fn me(State(state): State<Arc<AppState>>, headers: HeaderMap) -> Respo
     let found = tokio::task::spawn_blocking(move || {
         let user = crate::auth::authenticate(&state, &headers)?;
         let session = crate::auth::session_user(&state, &headers) == Some(user);
+        let cookie = session
+            .then(|| crate::auth::renewed_cookie(&state, &headers))
+            .flatten();
         let catalog = state.read()?;
         let name = catalog.user_name(user).ok()??;
         let admin = catalog.is_admin(user).ok()?;
-        Some((name, admin, session))
+        Some((name, admin, session, cookie))
     })
     .await
     .ok()
     .flatten();
     match found {
         // Administration needs a login session; say so instead of offering it to a token.
-        Some((name, admin, session)) => {
-            Json(json!({"user": name, "admin": admin && session})).into_response()
+        Some((name, admin, session, cookie)) => {
+            let body = Json(json!({"user": name, "admin": admin && session}));
+            match cookie {
+                Some(c) => ([(header::SET_COOKIE, c)], body).into_response(),
+                None => body.into_response(),
+            }
         }
         None => StatusCode::UNAUTHORIZED.into_response(),
     }

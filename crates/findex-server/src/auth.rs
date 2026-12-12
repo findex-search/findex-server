@@ -14,10 +14,10 @@ use serde_json::Value;
 use sha2::{Digest as _, Sha256};
 
 use crate::AppState;
+use crate::login_sessions::LOGIN_SESSION_TTL;
 
 /// Cookie name. `__Host-` makes browsers refuse it unless Secure, host-only and `Path=/`.
 const COOKIE: &str = "__Host-findex";
-const SESSION_TTL: Duration = Duration::from_hours(12);
 /// OWASP's Argon2id recommendation: 19 MiB, 2 passes, 1 lane.
 const M_COST: u32 = 19_456;
 const T_COST: u32 = 2;
@@ -45,7 +45,7 @@ pub fn unhex(s: &str) -> anyhow::Result<Vec<u8>> {
         .collect()
 }
 
-fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
+pub(crate) fn random<const N: usize>() -> anyhow::Result<[u8; N]> {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).map_err(|e| anyhow::anyhow!("random source: {e}"))?;
     Ok(b)
@@ -126,36 +126,6 @@ pub fn secret_hash(secret: &str) -> Vec<u8> {
     Sha256::digest(secret.as_bytes()).to_vec()
 }
 
-/// Logged-in browser sessions, in memory (a restart logs everyone out).
-#[derive(Default)]
-pub struct Sessions(Mutex<HashMap<Vec<u8>, (i64, Instant)>>);
-
-impl Sessions {
-    fn start(&self, user: i64) -> anyhow::Result<String> {
-        let id = hex(&random::<32>()?);
-        let mut map = self
-            .0
-            .lock()
-            .map_err(|_| anyhow::anyhow!("sessions lock poisoned"))?;
-        map.retain(|_, (_, exp)| *exp > Instant::now());
-        map.insert(secret_hash(&id), (user, Instant::now() + SESSION_TTL));
-        Ok(id)
-    }
-
-    fn user(&self, id: &str) -> Option<i64> {
-        let map = self.0.lock().ok()?;
-        map.get(&secret_hash(id))
-            .filter(|(_, exp)| *exp > Instant::now())
-            .map(|(u, _)| *u)
-    }
-
-    fn end(&self, id: &str) {
-        if let Ok(mut map) = self.0.lock() {
-            map.remove(&secret_hash(id));
-        }
-    }
-}
-
 fn cookie_value(headers: &HeaderMap) -> Option<&str> {
     headers
         .get_all(header::COOKIE)
@@ -187,6 +157,19 @@ pub fn authenticate(state: &AppState, headers: &HeaderMap) -> Option<i64> {
             .flatten();
     }
     cookie_value(headers).and_then(|id| state.sessions.user(id))
+}
+
+/// Renews the caller's login session when it is due ([`LoginSessions::renew`]) and returns
+/// the cookie to send again with a fresh `Max-Age`.
+///
+/// [`LoginSessions::renew`]: crate::login_sessions::LoginSessions::renew
+pub fn renewed_cookie(state: &AppState, headers: &HeaderMap) -> Option<HeaderValue> {
+    let id = cookie_value(headers)?;
+    state
+        .sessions
+        .renew(id)
+        .then(|| set_cookie(id, LOGIN_SESSION_TTL.as_secs()))
+        .flatten()
 }
 
 fn set_cookie(value: &str, max_age: u64) -> Option<HeaderValue> {
@@ -225,7 +208,7 @@ pub async fn login(
     .await
     .ok()
     .flatten();
-    match outcome.and_then(|id| set_cookie(&id, SESSION_TTL.as_secs())) {
+    match outcome.and_then(|id| set_cookie(&id, LOGIN_SESSION_TTL.as_secs())) {
         Some(cookie) => ([(header::SET_COOKIE, cookie)], StatusCode::NO_CONTENT).into_response(),
         None => StatusCode::UNAUTHORIZED.into_response(),
     }
