@@ -57,7 +57,7 @@ pub async fn handler(
                             "hidden": v.hidden,
                             "volume_path": v.volume_path,
                             "index_roots": v.index_roots,
-                            "disk": v.disk.as_ref().map(|d| disk_json(d, admin)),
+                            "properties": properties_json(&v.properties),
                             "last_synced_ns": v.last_synced_ns,
                         })
                     })
@@ -149,29 +149,24 @@ pub async fn set_hidden(
     .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
 }
 
-/// A Volume's disk details for Sources. Serial numbers identify hardware, so only admins see them.
-fn disk_json(d: &findex_proto::v1::DiskInfo, admin: bool) -> Value {
-    let text = |s: &str| (!s.is_empty()).then(|| s.to_owned());
-    json!({
-        "label": text(&d.label),
-        "total_bytes": (d.total_bytes > 0).then_some(d.total_bytes),
-        "free_bytes": (d.total_bytes > 0).then_some(d.free_bytes),
-        "model": text(&d.model),
-        "serial": if admin { text(&d.serial) } else { None },
-        "bus": text(&d.bus),
-        "usb_speed_mbps": (d.usb_speed_mbps > 0).then_some(d.usb_speed_mbps),
-        "port": text(&d.port),
-        "removable": d.removable,
-        "rotational": d.rotational,
-        "health": text(&d.health),
-        "temperature_c": d.temperature_c,
-        "device": text(&d.device),
-        "firmware": text(&d.firmware),
-        "power_on_hours": d.power_on_hours,
-        "power_cycles": d.power_cycles,
-        "wear_percent": d.wear_percent,
-        "bad_sectors": d.bad_sectors,
-    })
+/// Volume Properties as `{"key": {"type": "int", "value": 5}, …}`. The type travels with the
+/// value so a client tells a whole `float` from an `int` and a `time` (Unix ns) from a count.
+fn properties_json(props: &findex_catalog::Properties) -> Value {
+    use findex_proto::v1::property_value::Kind;
+    let map = props
+        .iter()
+        .filter_map(|(k, v)| {
+            let (ty, value) = match v.kind.as_ref()? {
+                Kind::Int(i) => ("int", json!(i)),
+                Kind::Float(f) => ("float", json!(f)),
+                Kind::Text(t) => ("text", json!(t)),
+                Kind::Flag(b) => ("flag", json!(b)),
+                Kind::TimeNs(t) => ("time", json!(t)),
+            };
+            Some((k.clone(), json!({ "type": ty, "value": value })))
+        })
+        .collect::<serde_json::Map<_, _>>();
+    Value::Object(map)
 }
 
 /// Devices that check in periodically (phones) count as reachable this long after their last
@@ -199,6 +194,29 @@ fn shown_state(live: crate::sync_ws::DeviceState, last_seen_ns: Option<i64>) -> 
 mod tests {
     use super::*;
     use crate::sync_ws::DeviceState;
+
+    #[test]
+    fn properties_keep_their_type() {
+        use findex_proto::v1::{PropertyValue, property_value::Kind};
+        let mut p = findex_catalog::Properties::new();
+        for (k, v) in [
+            ("smart.temperature_c", Kind::Float(41.0)),
+            ("partition.total_bytes", Kind::Int(1 << 40)),
+            ("partition.label", Kind::Text("Data".into())),
+            ("disk.trim", Kind::Flag(true)),
+            ("fs.created_at", Kind::TimeNs(5)),
+        ] {
+            p.insert(k.into(), PropertyValue { kind: Some(v) });
+        }
+        let j = properties_json(&p);
+        assert_eq!(
+            j["smart.temperature_c"],
+            json!({"type": "float", "value": 41.0})
+        );
+        assert_eq!(j["partition.total_bytes"]["value"], json!(1_u64 << 40));
+        assert_eq!(j["disk.trim"]["type"], "flag");
+        assert_eq!(j["fs.created_at"]["type"], "time");
+    }
 
     #[test]
     fn standby_only_for_recent_check_ins() {
