@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde_json::{Value, json};
 
@@ -143,6 +143,57 @@ pub async fn set_hidden(
             StatusCode::NO_CONTENT
         } else {
             StatusCode::INTERNAL_SERVER_ERROR
+        }
+    })
+    .await
+    .unwrap_or(StatusCode::INTERNAL_SERVER_ERROR)
+}
+
+/// `DELETE /api/v1/sources/{device}/{volume}`: forgets a Volume. Its Entries, Volume Properties
+/// and Change Log records leave the Catalog and the Search Engine, so stale Volumes (an old
+/// Android id, a removed disk) disappear. Allowed for the Device's owner and admins. An Agent
+/// that still announces the Volume brings it back on its next Session, as a fresh full sync.
+pub async fn forget(
+    State(state): State<Arc<AppState>>,
+    Path((device, volume)): Path<(i64, i64)>,
+    headers: HeaderMap,
+) -> StatusCode {
+    let bearer = headers.contains_key(axum::http::header::AUTHORIZATION);
+    // A cookie session must come from our own page.
+    if !crate::search_api::host_allowed(&headers)
+        || (!bearer && !crate::modules_api::same_origin(&headers))
+    {
+        return StatusCode::FORBIDDEN;
+    }
+    tokio::task::spawn_blocking(move || {
+        let Some(user) = crate::auth::authenticate(&state, &headers) else {
+            return StatusCode::UNAUTHORIZED;
+        };
+        let Ok(mut catalog) = state.catalog.lock() else {
+            return StatusCode::INTERNAL_SERVER_ERROR;
+        };
+        let device = findex_catalog::DeviceId(device);
+        let allowed = catalog.is_admin(user).unwrap_or(false)
+            || catalog.device_owner(device).ok().flatten() == Some(user);
+        if !allowed {
+            return StatusCode::FORBIDDEN;
+        }
+        match catalog.forget_volume(device, volume) {
+            Ok(true) => {}
+            Ok(false) => return StatusCode::NOT_FOUND,
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR,
+        }
+        let dropped = state
+            .engine
+            .write()
+            .map_err(|_| ())
+            .and_then(|mut e| e.forget_volume(&catalog, device.0, volume).map_err(|_| ()));
+        match dropped {
+            Ok(entries) => {
+                tracing::info!(device = device.0, volume, entries, user, "Volume forgotten");
+                StatusCode::NO_CONTENT
+            }
+            Err(()) => StatusCode::INTERNAL_SERVER_ERROR,
         }
     })
     .await

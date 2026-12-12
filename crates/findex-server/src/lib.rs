@@ -143,6 +143,10 @@ pub fn router(state: Arc<AppState>) -> Router {
             "/api/v1/sources/hidden",
             axum::routing::post(sources_api::set_hidden),
         )
+        .route(
+            "/api/v1/sources/{device}/{volume}",
+            axum::routing::delete(sources_api::forget),
+        )
         .route("/api/v1/modules", get(modules_api::list))
         .route(
             "/api/v1/modules/{name}/settings",
