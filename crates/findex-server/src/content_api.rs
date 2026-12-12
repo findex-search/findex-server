@@ -193,17 +193,26 @@ pub(crate) fn lookup(
     if hit.folder {
         return Err(plain(StatusCode::BAD_REQUEST, "folders can't be opened"));
     }
-    let sep = if hit.parent_path.contains('\\') || hit.parent_path.ends_with(':') {
-        '\\'
-    } else {
-        '/'
-    };
     Ok(Wanted {
-        path: format!("{}{sep}{}", hit.parent_path, hit.name),
+        path: join_path(&hit.parent_path, &hit.name),
         name: hit.name,
         size: hit.size.and_then(|s| u64::try_from(s).ok()).unwrap_or(0),
         mtime_ns: hit.mtime_ns,
     })
+}
+
+/// Joins a parent path and a name with the Device's separator, without doubling one the parent
+/// already ends with (an Index Root of `/` or `C:\`).
+fn join_path(parent: &str, name: &str) -> String {
+    if parent.ends_with(['/', '\\']) {
+        return format!("{parent}{name}");
+    }
+    let sep = if parent.contains('\\') || parent.ends_with(':') {
+        '\\'
+    } else {
+        '/'
+    };
+    format!("{parent}{sep}{name}")
 }
 
 /// Maps an Agent refusal to an HTTP status.
@@ -400,6 +409,15 @@ mod tests {
         for name in ["page.html", "logo.svg", "doc.pdf", "noext"] {
             assert!(!media_type(name).1, "{name}");
         }
+    }
+
+    #[test]
+    fn paths_join_without_doubled_separators() {
+        assert_eq!(join_path("/", "usr"), "/usr");
+        assert_eq!(join_path("/usr/bin", "ls"), "/usr/bin/ls");
+        assert_eq!(join_path(r"C:\", "a.txt"), r"C:\a.txt");
+        assert_eq!(join_path("C:", "a.txt"), r"C:\a.txt");
+        assert_eq!(join_path(r"C:\Users", "a.txt"), r"C:\Users\a.txt");
     }
 
     #[test]
