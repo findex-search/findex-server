@@ -25,6 +25,8 @@ prost = "0.14.6"
 serde_json = "1.0.157"
 sha2 = "0.11.3"
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "fs"] }
+# Hands requests to the real router once loading is done.
+tower = { version = "0.5", features = ["util"] }
 tracing = "0.1.44"
 tracing-subscriber = "0.3.23"
 ureq = "3"

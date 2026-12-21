@@ -190,6 +190,20 @@ fn healthcheck() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// The answer to every request while the Server is still loading.
+fn starting() -> axum::response::Response {
+    use axum::response::IntoResponse as _;
+    (
+        axum::http::StatusCode::SERVICE_UNAVAILABLE,
+        [
+            (axum::http::header::RETRY_AFTER, "10"),
+            (axum::http::header::CONTENT_TYPE, "application/json"),
+        ],
+        r#"{"error":"The findex server is starting: loading the search index. Try again in a minute."}"#,
+    )
+        .into_response()
+}
+
 #[tokio::main]
 async fn main() -> anyhow::Result<()> {
     // Logs go to stderr so command output (keys, results) stays machine-readable on stdout.
@@ -206,16 +220,39 @@ async fn main() -> anyhow::Result<()> {
     let config = findex_server::Config {
         data_dir: data_dir(),
     };
-    let state = findex_server::AppState::open(&config)?;
+    // Listen at once and answer 503 "starting" while the Catalog and the search index load
+    // (minutes at tens of millions of Entries), instead of refusing connections: the web
+    // proxy then shows a clear message rather than a bare 502.
     let http_bind = std::env::var("FINDEX_HTTP_BIND").unwrap_or_else(|_| "127.0.0.1:8480".into());
     let http = tokio::net::TcpListener::bind(&http_bind)
         .await
         .with_context(|| format!("bind {http_bind}"))?;
-    tracing::info!(%http_bind, data_dir = %config.data_dir.display(), "sync endpoint listening");
+    tracing::info!(%http_bind, data_dir = %config.data_dir.display(), "listening; loading");
+    let ready: std::sync::Arc<std::sync::OnceLock<axum::Router>> = std::sync::Arc::default();
+    let app = {
+        let ready = std::sync::Arc::clone(&ready);
+        axum::Router::new().fallback(move |req: axum::extract::Request| {
+            let ready = std::sync::Arc::clone(&ready);
+            async move {
+                use axum::response::IntoResponse as _;
+                use tower::ServiceExt as _;
+                match ready.get() {
+                    Some(router) => router.clone().oneshot(req).await.into_response(),
+                    None => starting(),
+                }
+            }
+        })
+    };
+    let server = tokio::spawn(async move { axum::serve(http, app).await });
+    let state = tokio::task::spawn_blocking(move || findex_server::AppState::open(&config))
+        .await
+        .context("loading stopped")??;
     findex_server::modules::start_listeners(&state).await;
+    let _ = ready.set(findex_server::router(state));
+    tracing::info!("ready");
 
     tokio::select! {
-        r = axum::serve(http, findex_server::router(state)) => r.context("http server stopped")?,
+        r = server => r.context("http server task")?.context("http server stopped")?,
         r = tokio::signal::ctrl_c() => r.context("waiting for ctrl-c")?,
     }
     Ok(())
