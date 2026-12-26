@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Duration;
 
-use findex_proto::v1::{QueryRequest, QueryResponse};
+use findex_proto::v1::{QueryRequest, QueryResponse, SourcesResponse};
 use wasmtime::component::{Component, Linker, ResourceTable};
 use wasmtime::{Config, Engine, Store, StoreLimits, StoreLimitsBuilder};
 
@@ -37,6 +37,11 @@ pub trait Core: Send + Sync + 'static {
     /// # Errors
     /// A message for the Module when the Query can't be run.
     fn search(&self, user: i64, request: &QueryRequest) -> Result<QueryResponse, String>;
+    /// Every Source `user` may access: the same Devices `search` covers.
+    ///
+    /// # Errors
+    /// A message for the Module when the Catalog can't be read.
+    fn sources(&self, user: i64) -> Result<SourcesResponse, String>;
     /// Checks a User name and one of that User's API Tokens; the User id on success.
     fn login(&self, user: &str, token: &str) -> Option<i64>;
 }

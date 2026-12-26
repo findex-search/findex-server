@@ -40,6 +40,18 @@ impl Host for State {
         Ok(reply.encode_to_vec())
     }
 
+    async fn sources(&mut self, caller: Caller) -> Result<Vec<u8>, String> {
+        let user = *self
+            .callers
+            .get(&caller)
+            .ok_or_else(|| "unknown caller".to_owned())?;
+        let core = std::sync::Arc::clone(&self.core);
+        let reply = tokio::task::spawn_blocking(move || core.sources(user))
+            .await
+            .map_err(|e| e.to_string())??;
+        Ok(reply.encode_to_vec())
+    }
+
     async fn login(&mut self, user: String, token: String) -> Option<Caller> {
         let core = std::sync::Arc::clone(&self.core);
         let id = tokio::task::spawn_blocking(move || core.login(&user, &token))

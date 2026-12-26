@@ -11,7 +11,7 @@ use findex_engine::{Query, Sort};
 use findex_modules::{Core, HttpRequest, Module};
 use findex_proto::v1::{
     Attributes, Availability, EntryKind, MatchOptions, QueryRequest, QueryResponse,
-    Result as QueryResult, SortField,
+    Result as QueryResult, SortField, SourcesResponse,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -40,7 +40,7 @@ const DROPPED_HEADERS: &[&str] = &[
     "x-content-type-options",
 ];
 
-/// What Modules reach: Queries as a User, and User logins. Holds the state weakly, because the
+/// What Modules reach: Queries and Sources as a User, and User logins. Holds the state weakly, because the
 /// state owns the Modules.
 pub struct ServerCore(pub(crate) Weak<AppState>);
 
@@ -150,6 +150,11 @@ impl Core for ServerCore {
             results,
             ..QueryResponse::default()
         })
+    }
+
+    fn sources(&self, user: i64) -> Result<SourcesResponse, String> {
+        let state = self.0.upgrade().ok_or("server is shutting down")?;
+        crate::sources_api::message(&state, user)
     }
 
     /// Modules speak protocols the core can't secure (ETP is plaintext), so they never see a

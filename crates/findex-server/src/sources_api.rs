@@ -86,6 +86,101 @@ pub async fn handler(
     .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
 }
 
+/// The Sources of `user` for Modules. Only the User's own Devices, admins included: the same
+/// Devices a Module's Queries cover.
+pub(crate) fn message(
+    state: &AppState,
+    user: i64,
+) -> Result<findex_proto::v1::SourcesResponse, String> {
+    use findex_proto::v1::{Availability, SourceDevice, SourceDisk, SourceVolume, SourcesResponse};
+    let devices = state
+        .read()
+        .ok_or("catalog unavailable")?
+        .sources(Some(user))
+        .map_err(|e| {
+            tracing::error!(error = %e, "listing sources for a module failed");
+            "catalog error"
+        })?;
+    let counts = state
+        .engine
+        .read()
+        .map_err(|_| "search engine unavailable")?
+        .volume_counts();
+    let devices = devices
+        .into_iter()
+        .map(|d| {
+            let device = d.id.0;
+            let volumes = d
+                .volumes
+                .into_iter()
+                .map(|v| {
+                    let c = counts
+                        .get(&(device, v.volume_id))
+                        .copied()
+                        .unwrap_or_default();
+                    SourceVolume {
+                        volume_id: v.volume_id.to_string(),
+                        mount_point: v.mount_point,
+                        volume_path: v.volume_path.unwrap_or_default(),
+                        index_roots: v.index_roots,
+                        filesystem: v.filesystem.unwrap_or_default(),
+                        capabilities: v.capabilities,
+                        access_tier: v.access_tier.unwrap_or_default(),
+                        hidden: v.hidden,
+                        last_synced_ns: v.last_synced_ns,
+                        reconciling: v.reconciling,
+                        entries: c.items as u64,
+                        folders: c.folders as u64,
+                        size_bytes: c.size,
+                        properties_reported_ns: v.announced_ns,
+                        properties: v.properties,
+                    }
+                })
+                .collect();
+            SourceDevice {
+                device_id: device.to_string(),
+                name: d.name,
+                owner: d.owner,
+                platform: d.platform.unwrap_or_default(),
+                agent_version: d.agent_version.unwrap_or_default(),
+                availability: if state.live.is_online(device) {
+                    Availability::Online
+                } else {
+                    Availability::Offline
+                }
+                .into(),
+                state: shown_state(state.live.state(device), d.last_seen_ns).to_owned(),
+                revoked: d.revoked,
+                created_ns: d.created_ns,
+                last_seen_ns: d.last_seen_ns,
+                volumes,
+                disks: d
+                    .disks
+                    .into_iter()
+                    .map(|k| SourceDisk {
+                        disk_id: k.disk_id,
+                        volume_ids: k.volume_ids.iter().map(ToString::to_string).collect(),
+                        reported_ns: k.reported_ns,
+                        properties: k.properties,
+                    })
+                    .collect(),
+            }
+        })
+        .collect();
+    Ok(SourcesResponse {
+        server_time_ns: now_ns(),
+        devices,
+    })
+}
+
+fn now_ns() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .ok()
+        .and_then(|d| i64::try_from(d.as_nanos()).ok())
+        .unwrap_or(0)
+}
+
 /// `POST /api/v1/sources/hidden` with `{"device_id", "volume_id", "hidden"}`: hides a Volume from
 /// search (or shows it again). Allowed for the Device's owner and admins. Indexing itself is
 /// decided by the Agent on that Device, not here.
@@ -229,11 +324,7 @@ fn shown_state(live: crate::sync_ws::DeviceState, last_seen_ns: Option<i64>) -> 
     if live != crate::sync_ws::DeviceState::Offline {
         return live.name();
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .ok()
-        .and_then(|d| i64::try_from(d.as_nanos()).ok())
-        .unwrap_or(0);
+    let now = now_ns();
     let window = i64::try_from(STANDBY.as_nanos()).unwrap_or(i64::MAX);
     match last_seen_ns {
         Some(t) if now.saturating_sub(t) < window => "standby",
@@ -285,5 +376,59 @@ mod tests {
         );
         assert_eq!(shown_state(DeviceState::Offline, None), "offline");
         assert_eq!(shown_state(DeviceState::Syncing, None), "syncing");
+    }
+
+    #[test]
+    fn modules_see_only_the_users_own_devices() -> Result<(), Box<dyn std::error::Error>> {
+        use findex_proto::v1::{PropertyValue, VolumeAnnounce, property_value::Kind};
+        let dir = std::env::temp_dir().join(format!("findex-srcmsg-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = AppState::open(&crate::Config {
+            data_dir: dir.clone(),
+        })?;
+        let (admin, sam) = {
+            let c = state.catalog.lock().map_err(|_| "poisoned")?;
+            let admin = c.ensure_user("alex")?; // first User: admin
+            let sam = c.ensure_user("sam")?;
+            c.register_device(admin, "pc", b"k-alex", 1)?;
+            let phone = c.register_device(sam, "phone", b"k-sam", 1)?;
+            c.set_agent_info(phone, "0.14.0", "android")?;
+            let passed = PropertyValue {
+                kind: Some(Kind::Flag(true)),
+            };
+            c.announce_volume(
+                phone,
+                &VolumeAnnounce {
+                    volume_id: 5,
+                    properties: [("smart.passed".to_owned(), passed)].into(),
+                    ..VolumeAnnounce::default()
+                },
+            )?;
+            (admin, sam)
+        };
+        let names = |user| -> Result<Vec<String>, String> {
+            Ok(message(&state, user)?
+                .devices
+                .into_iter()
+                .map(|d| d.name)
+                .collect())
+        };
+        assert_eq!(names(admin)?, ["pc"]);
+        assert_eq!(names(sam)?, ["phone"]);
+        let reply = message(&state, sam)?;
+        let d = &reply.devices[0];
+        assert_eq!(
+            (d.platform.as_str(), d.state.as_str()),
+            ("android", "offline")
+        );
+        let v = &d.volumes[0];
+        assert_eq!(v.volume_id, "5");
+        assert!(v.properties.contains_key("smart.passed"));
+        assert!(
+            v.properties_reported_ns
+                .is_some_and(|t| t <= reply.server_time_ns)
+        );
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
     }
 }

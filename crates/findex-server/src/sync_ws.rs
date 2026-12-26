@@ -214,8 +214,21 @@ impl LiveSessions {
 pub async fn handler(ws: WebSocketUpgrade, State(state): State<Arc<AppState>>) -> Response {
     ws.max_message_size(16 << 20)
         .on_upgrade(move |socket| async move {
-            if let Err(e) = run(socket, state).await {
+            let mut claimed = None;
+            if let Err(e) = run(socket, Arc::clone(&state), &mut claimed).await {
                 tracing::info!(error = %e, "sync session ended");
+            }
+            // However the Session ended (a broken connection too), the Device is offline now.
+            if let Some((device, id, _)) = claimed {
+                state.live.release(device, id);
+                let touched = tokio::task::spawn_blocking(move || {
+                    let catalog = state.catalog.lock().ok()?;
+                    catalog.touch_device(findex_catalog::DeviceId(device)).ok()
+                })
+                .await;
+                if !matches!(touched, Ok(Some(()))) {
+                    tracing::warn!(device, "couldn't record when the device was last seen");
+                }
             }
         })
 }
@@ -239,17 +252,24 @@ async fn send(socket: &mut WebSocket, msg: &ServerMessage) -> anyhow::Result<()>
 /// Reconcile sends a Batch at least every few thousand Entries).
 const IDLE: std::time::Duration = std::time::Duration::from_secs(180);
 
-async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> {
+/// A Session's claim on its Device's live slot: Device, session id, replaced-by-newer signal.
+type Claimed = Option<(i64, u64, Arc<tokio::sync::Notify>)>;
+
+/// Runs one Session. `claimed` is set once the Device is authenticated; the caller releases it.
+async fn run(
+    mut socket: WebSocket,
+    state: Arc<AppState>,
+    claimed: &mut Claimed,
+) -> anyhow::Result<()> {
     let (session, challenge) = ServerSession::start(&state.server_key, env!("CARGO_PKG_VERSION"))?;
     send(&mut socket, &challenge).await?;
     let mut session = Some(session);
-    let mut claimed: Option<(i64, u64, Arc<tokio::sync::Notify>)> = None;
     let (out, mut outbox) = tokio::sync::mpsc::channel::<ServerMessage>(64);
-    let result = loop {
+    loop {
         // Agents send something (a ping at least) every minute; a connection silent for longer
         // is half-open (a sleeping laptop, a phone off Wi-Fi) and must stop counting as online.
         let recv = tokio::time::timeout(IDLE, socket.recv());
-        let frame = match &claimed {
+        let frame = match &*claimed {
             Some((_, _, kick)) => tokio::select! {
                 f = recv => if let Ok(f) = f { f } else {
                     tracing::info!("no frame for {} s; dropping the session", IDLE.as_secs());
@@ -277,7 +297,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
             _ => continue,
         };
         let msg = AgentMessage::decode(bytes.as_ref())?;
-        if let Some((device, _, _)) = &claimed {
+        if let Some((device, _, _)) = &*claimed {
             state.live.note(*device, msg.body.as_ref());
         }
         // Transfer data goes straight to the response waiting for it, past the Catalog.
@@ -289,7 +309,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
                     | agent_message::Body::Thumbnail(_)
             )
         ) {
-            match (msg.body, &claimed) {
+            match (msg.body, &*claimed) {
                 (Some(agent_message::Body::Thumbnail(t)), Some((device, _, _))) => {
                     state.thumbs.deliver(*device, t);
                 }
@@ -313,7 +333,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
             && let Some(device) = s.device()
         {
             match state.live.claim(device.0, s.install_nonce(), out.clone()) {
-                Claim::Granted(id, kick) => claimed = Some((device.0, id, kick)),
+                Claim::Granted(id, kick) => *claimed = Some((device.0, id, kick)),
                 Claim::Clone => {
                     tracing::warn!(
                         device = device.0,
@@ -330,11 +350,7 @@ async fn run(mut socket: WebSocket, state: Arc<AppState>) -> anyhow::Result<()> 
             send(&mut socket, r).await?;
         }
         session = Some(s);
-    };
-    if let Some((device, id, _)) = claimed {
-        state.live.release(device, id);
     }
-    result
 }
 
 /// Agent messages taking longer than this are logged with a breakdown.

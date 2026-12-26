@@ -11,6 +11,9 @@ impl Core for NoCore {
     fn search(&self, _: i64, _: &QueryRequest) -> Result<QueryResponse, String> {
         Ok(QueryResponse::default())
     }
+    fn sources(&self, _: i64) -> Result<SourcesResponse, String> {
+        Ok(SourcesResponse::default())
+    }
     fn login(&self, _: &str, _: &str) -> Option<i64> {
         None
     }

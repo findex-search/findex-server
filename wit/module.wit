@@ -120,6 +120,11 @@ interface host {
     /// `findex.v1.QueryResponse` (both protobuf). Results only cover the caller's Devices.
     search: func(caller: caller, request: list<u8>) -> result<list<u8>, string>;
 
+    /// Every Source `caller` may access: a `findex.v1.SourcesResponse` (protobuf) with its Devices,
+    /// their Volumes and Volume Properties. Covers the same Devices as `search`; hidden Volumes
+    /// are included and marked.
+    sources: func(caller: caller) -> result<list<u8>, string>;
+
     /// Checks a findex User name and one of that User's API Tokens (never the User's password:
     /// Module protocols may be plaintext). Returns a caller on success.
     login: func(user: string, token: string) -> option<caller>;
