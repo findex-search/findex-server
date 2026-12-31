@@ -113,7 +113,8 @@ impl Core for ServerCore {
         let state = self.0.upgrade().ok_or("server is shutting down")?;
         let query = to_engine(request, user)?;
         let result = state
-            .search_engine()
+            .engine
+            .read()
             .search(&query)
             .map_err(|e| e.to_string())?;
         let results = result

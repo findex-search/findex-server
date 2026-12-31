@@ -376,7 +376,7 @@ fn handle(
             if result.is_ok() {
                 // Read the changes under the engine's read lock (searches keep running), then
                 // apply them under a short write lock.
-                let pending = state.search_engine().pending(&catalog);
+                let pending = state.engine.read().pending(&catalog);
                 match pending {
                     Ok(p) => {
                         state.engine.write().apply(p);

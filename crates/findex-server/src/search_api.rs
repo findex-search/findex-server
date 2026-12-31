@@ -78,7 +78,8 @@ pub async fn handler(
             crate::auth::authenticate(&state, &headers).ok_or(status(StatusCode::UNAUTHORIZED))?;
         query.owner = Some(user);
         let result = state
-            .search_engine()
+            .engine
+            .read()
             .search(&query)
             // A Query the user can fix: 400 with the reason, shown in the UI.
             .map_err(|e| {

@@ -2,6 +2,7 @@
 
 pub mod auth;
 mod content_api;
+pub mod engine_lock;
 pub mod keys;
 pub mod login_sessions;
 pub mod modules;
@@ -34,8 +35,7 @@ pub struct AppState {
     /// Signs every `ServerChallenge`.
     pub server_key: SigningKey,
     /// The Search Engine, synced from the Catalog after every Session message.
-    /// Read it through [`AppState::search_engine`].
-    pub engine: parking_lot::RwLock<Engine>,
+    pub engine: engine_lock::EngineLock<Engine>,
     /// Logged-in browser sessions, persisted in the data directory.
     pub sessions: login_sessions::LoginSessions,
     /// The live Agent Session per Device (one at a time).
@@ -62,12 +62,6 @@ impl AppState {
     /// behind sync Batches holding [`AppState::catalog`].
     pub fn read(&self) -> Option<std::sync::MutexGuard<'_, Catalog>> {
         self.reader.lock().ok()
-    }
-
-    /// The Search Engine for reading. An update waiting for a slow search to finish doesn't hold
-    /// up the searches after it (a plain read lock would queue them behind the update).
-    pub fn search_engine(&self) -> parking_lot::RwLockReadGuard<'_, Engine> {
-        self.engine.read_recursive()
     }
 
     /// Installed Modules; empty in safe mode.
@@ -98,7 +92,7 @@ impl AppState {
             catalog: Mutex::new(catalog),
             reader: Mutex::new(reader),
             server_key,
-            engine: parking_lot::RwLock::new(engine),
+            engine: engine_lock::EngineLock::new(engine),
             sessions: login_sessions::LoginSessions::load(
                 config.data_dir.join(login_sessions::FILE),
             ),

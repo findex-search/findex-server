@@ -30,7 +30,7 @@ pub async fn handler(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             (admin, devices)
         };
-        let counts = state.search_engine().volume_counts();
+        let counts = state.engine.read().volume_counts();
         let devices: Vec<Value> = devices
             .into_iter()
             .map(|d| {
@@ -97,7 +97,7 @@ pub(crate) fn message(
             tracing::error!(error = %e, "listing sources for a module failed");
             "catalog error"
         })?;
-    let counts = state.search_engine().volume_counts();
+    let counts = state.engine.read().volume_counts();
     let devices = devices
         .into_iter()
         .map(|d| {
