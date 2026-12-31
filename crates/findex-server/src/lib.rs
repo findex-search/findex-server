@@ -15,7 +15,7 @@ pub mod transfers;
 pub mod wake;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
 use anyhow::Context as _;
 use axum::Router;
@@ -34,7 +34,8 @@ pub struct AppState {
     /// Signs every `ServerChallenge`.
     pub server_key: SigningKey,
     /// The Search Engine, synced from the Catalog after every Session message.
-    pub engine: RwLock<Engine>,
+    /// Read it through [`AppState::search_engine`].
+    pub engine: parking_lot::RwLock<Engine>,
     /// Logged-in browser sessions, persisted in the data directory.
     pub sessions: login_sessions::LoginSessions,
     /// The live Agent Session per Device (one at a time).
@@ -61,6 +62,12 @@ impl AppState {
     /// behind sync Batches holding [`AppState::catalog`].
     pub fn read(&self) -> Option<std::sync::MutexGuard<'_, Catalog>> {
         self.reader.lock().ok()
+    }
+
+    /// The Search Engine for reading. An update waiting for a slow search to finish doesn't hold
+    /// up the searches after it (a plain read lock would queue them behind the update).
+    pub fn search_engine(&self) -> parking_lot::RwLockReadGuard<'_, Engine> {
+        self.engine.read_recursive()
     }
 
     /// Installed Modules; empty in safe mode.
@@ -91,7 +98,7 @@ impl AppState {
             catalog: Mutex::new(catalog),
             reader: Mutex::new(reader),
             server_key,
-            engine: RwLock::new(engine),
+            engine: parking_lot::RwLock::new(engine),
             sessions: login_sessions::LoginSessions::load(
                 config.data_dir.join(login_sessions::FILE),
             ),

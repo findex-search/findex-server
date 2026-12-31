@@ -376,15 +376,12 @@ fn handle(
             if result.is_ok() {
                 // Read the changes under the engine's read lock (searches keep running), then
                 // apply them under a short write lock.
-                let pending = state.engine.read().map_err(|_| ()).and_then(|e| {
-                    e.pending(&catalog).map_err(|e| {
-                        tracing::error!(error = %e, "search engine sync failed");
-                    })
-                });
-                if let Ok(p) = pending
-                    && let Ok(mut engine) = state.engine.write()
-                {
-                    engine.apply(p);
+                let pending = state.search_engine().pending(&catalog);
+                match pending {
+                    Ok(p) => {
+                        state.engine.write().apply(p);
+                    }
+                    Err(e) => tracing::error!(error = %e, "search engine sync failed"),
                 }
             }
             let total = started.elapsed();

@@ -185,9 +185,7 @@ pub(crate) fn lookup(
         return Err(not_found());
     }
     let hit = state
-        .engine
-        .read()
-        .map_err(|_| failed(()))?
+        .search_engine()
         .get(device, volume, local_id)
         .ok_or_else(not_found)?;
     if hit.folder {

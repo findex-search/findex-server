@@ -12,6 +12,11 @@ fn data_dir() -> std::path::PathBuf {
 
 use findex_server::auth::hex;
 
+const USAGE: &str = "usage: findex-server [key | add-user <name> [--admin] | add-token <user> <name> | enroll <user> <device> <url> | module ... | healthcheck | --version]
+Without a command it runs the server.";
+/// What [`admin`] handles.
+const COMMANDS: &[&str] = &["key", "add-user", "add-token", "enroll", "module"];
+
 /// Enrollment codes expire after 15 minutes.
 const ENROLLMENT_TTL_NS: i64 = 15 * 60 * 1_000_000_000;
 
@@ -115,9 +120,7 @@ fn admin(args: &[String]) -> anyhow::Result<()> {
             println!("{token}");
         }
         Some("module") => module_admin(&state, &args[1..])?,
-        _ => anyhow::bail!(
-            "usage: findex-server [key | add-user <name> [--admin] | add-token <user> <name> | enroll <user> <device> <url> | module ...]"
-        ),
+        _ => anyhow::bail!("{USAGE}"),
     }
     Ok(())
 }
@@ -214,8 +217,19 @@ async fn main() -> anyhow::Result<()> {
     if args.first().is_some_and(|a| a == "healthcheck") {
         return healthcheck();
     }
-    if !args.is_empty() {
-        return admin(&args);
+    match args.first().map(String::as_str) {
+        None => {}
+        Some("--version" | "-V") => {
+            println!("findex-server {}", env!("CARGO_PKG_VERSION"));
+            return Ok(());
+        }
+        Some("--help" | "-h" | "help") => {
+            println!("{USAGE}");
+            return Ok(());
+        }
+        // Checked before anything is opened: loading the index takes minutes and gigabytes.
+        Some(c) if COMMANDS.contains(&c) => return admin(&args),
+        Some(c) => anyhow::bail!("unknown command or option: {c}\n{USAGE}"),
     }
     let config = findex_server::Config {
         data_dir: data_dir(),

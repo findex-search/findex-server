@@ -34,8 +34,14 @@ impl Host for State {
         let request = QueryRequest::decode(request.as_slice()).map_err(|e| e.to_string())?;
         // The search is CPU-bound: run it off the async workers.
         let core = std::sync::Arc::clone(&self.core);
-        let reply = tokio::task::spawn_blocking(move || core.search(user, &request))
+        let search = tokio::task::spawn_blocking(move || core.search(user, &request));
+        // The Module must be able to answer inside its own time budget. The search itself goes on
+        // and leaves what it prepared for the next one.
+        let reply = tokio::time::timeout(self.max_search, search)
             .await
+            .map_err(|_| {
+                "the search took too long; try again in a minute or narrow it down".to_owned()
+            })?
             .map_err(|e| e.to_string())??;
         Ok(reply.encode_to_vec())
     }

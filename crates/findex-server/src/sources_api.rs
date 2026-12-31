@@ -30,11 +30,7 @@ pub async fn handler(
                 .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?;
             (admin, devices)
         };
-        let counts = state
-            .engine
-            .read()
-            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .volume_counts();
+        let counts = state.search_engine().volume_counts();
         let devices: Vec<Value> = devices
             .into_iter()
             .map(|d| {
@@ -101,11 +97,7 @@ pub(crate) fn message(
             tracing::error!(error = %e, "listing sources for a module failed");
             "catalog error"
         })?;
-    let counts = state
-        .engine
-        .read()
-        .map_err(|_| "search engine unavailable")?
-        .volume_counts();
+    let counts = state.search_engine().volume_counts();
     let devices = devices
         .into_iter()
         .map(|d| {
@@ -229,11 +221,7 @@ pub async fn set_hidden(
             Ok(false) => return StatusCode::NOT_FOUND,
             Err(_) => return StatusCode::INTERNAL_SERVER_ERROR,
         }
-        let refreshed = state
-            .engine
-            .write()
-            .map_err(|_| ())
-            .and_then(|mut e| e.refresh_meta(&catalog).map_err(|_| ()));
+        let refreshed = state.engine.write().refresh_meta(&catalog).map_err(|_| ());
         if refreshed.is_ok() {
             StatusCode::NO_CONTENT
         } else {
@@ -281,8 +269,8 @@ pub async fn forget(
         let dropped = state
             .engine
             .write()
-            .map_err(|_| ())
-            .and_then(|mut e| e.forget_volume(&catalog, device.0, volume).map_err(|_| ()));
+            .forget_volume(&catalog, device.0, volume)
+            .map_err(|_| ());
         match dropped {
             Ok(entries) => {
                 tracing::info!(device = device.0, volume, entries, user, "Volume forgotten");

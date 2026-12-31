@@ -19,6 +19,9 @@ use crate::AppState;
 
 /// Largest request body forwarded to a Module.
 const MAX_BODY: usize = 1 << 20;
+/// A Module's search still looking after this long answers with what it found (`partial`): well
+/// inside the time a Module has per call.
+const MAX_SEARCH: std::time::Duration = std::time::Duration::from_secs(6);
 /// Open connections per Module listener; more wait in the accept queue.
 const MAX_CONNECTIONS: usize = 64;
 /// A connection idle this long is closed.
@@ -101,6 +104,7 @@ fn to_engine(request: &QueryRequest, owner: i64) -> Result<Query, String> {
         count: usize::try_from(request.count).unwrap_or(0),
         owner: Some(owner),
         now_ns: None,
+        deadline: Some(std::time::Instant::now() + MAX_SEARCH),
     })
 }
 
@@ -109,9 +113,7 @@ impl Core for ServerCore {
         let state = self.0.upgrade().ok_or("server is shutting down")?;
         let query = to_engine(request, user)?;
         let result = state
-            .engine
-            .read()
-            .map_err(|_| "search engine unavailable")?
+            .search_engine()
             .search(&query)
             .map_err(|e| e.to_string())?;
         let results = result
@@ -148,6 +150,7 @@ impl Core for ServerCore {
         Ok(QueryResponse {
             total_results: result.total as u64,
             results,
+            partial: result.partial,
             ..QueryResponse::default()
         })
     }

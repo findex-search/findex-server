@@ -1,5 +1,6 @@
 //! `GET /api/v1/search?q=&sort=name|size|date_modified&desc=0|1&offset=&count=`: JSON results,
-//! plus `matched` and `indexed` totals (`items`, `folders`, `size` in bytes) for a status bar.
+//! plus `matched` and `indexed` totals (`items`, `folders`, `size` in bytes) for a status bar and
+//! `partial` (the search took too long and stopped early: there may be more matches).
 //!
 //! Requires a login session cookie or a Bearer API Token, and returns only the caller's Devices.
 //! The `Host` header is checked too, so a web page can't reach the API through DNS rebinding.
@@ -14,6 +15,9 @@ use findex_engine::{Query, Sort};
 use serde_json::{Value, json};
 
 use crate::AppState;
+
+/// A search still looking after this long answers with what it found (`partial`).
+const MAX_SEARCH: std::time::Duration = std::time::Duration::from_secs(20);
 
 fn parse(params: &HashMap<String, String>) -> Query {
     let num = |k: &str, default: usize| {
@@ -34,6 +38,7 @@ fn parse(params: &HashMap<String, String>) -> Query {
         count: num("count", 100),
         owner: None,
         now_ns: None,
+        deadline: Some(std::time::Instant::now() + MAX_SEARCH),
     }
 }
 
@@ -73,9 +78,7 @@ pub async fn handler(
             crate::auth::authenticate(&state, &headers).ok_or(status(StatusCode::UNAUTHORIZED))?;
         query.owner = Some(user);
         let result = state
-            .engine
-            .read()
-            .map_err(|_| status(StatusCode::INTERNAL_SERVER_ERROR))?
+            .search_engine()
             .search(&query)
             // A Query the user can fix: 400 with the reason, shown in the UI.
             .map_err(|e| {
@@ -111,6 +114,7 @@ pub async fn handler(
     let counts = |c: findex_engine::Counts| json!({ "items": c.items, "folders": c.folders, "size": c.size });
     Ok(Json(json!({
         "total": result.total,
+        "partial": result.partial,
         "results": hits,
         "matched": counts(result.matched),
         "indexed": counts(result.indexed),

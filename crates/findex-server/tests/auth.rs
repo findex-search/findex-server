@@ -67,7 +67,7 @@ async fn search_requires_auth_and_shows_only_own_devices() -> TestResult {
                 },
             )?;
         }
-        state.engine.write().map_err(|_| "poisoned")?.sync(&c)?;
+        state.engine.write().sync(&c)?;
     }
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
     let addr = listener.local_addr()?;

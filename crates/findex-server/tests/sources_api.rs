@@ -66,7 +66,7 @@ async fn owner_and_admin_forget_volumes_others_cannot() -> TestResult {
                 },
             )?;
         }
-        state.engine.write().map_err(|_| "poisoned")?.sync(&c)?;
+        state.engine.write().sync(&c)?;
         d.0
     };
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;

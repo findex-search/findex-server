@@ -100,6 +100,8 @@ pub(crate) struct State {
     module: Arc<str>,
     settings: Arc<HashMap<String, String>>,
     core: Arc<dyn Core>,
+    /// How long a `search` may keep the Module waiting.
+    max_search: Duration,
     /// Caller handles this instance may use, mapped to User ids.
     callers: HashMap<u64, i64>,
     next_caller: u64,
@@ -378,6 +380,8 @@ impl Module {
                 .map(|v| Arc::clone(&v))
                 .unwrap_or_default(),
             core: Arc::clone(&self.core),
+            // Leaves the Module a fifth of its budget to write the answer.
+            max_search: self.limits.call_timeout.mul_f32(0.8),
             callers: HashMap::new(),
             next_caller: 0,
         };
