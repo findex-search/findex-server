@@ -258,10 +258,15 @@ async fn main() -> anyhow::Result<()> {
         })
     };
     let server = tokio::spawn(async move { axum::serve(http, app).await });
+    let data = config.data_dir.clone();
     let state = tokio::task::spawn_blocking(move || findex_server::AppState::open(&config))
         .await
         .context("loading stopped")??;
     findex_server::modules::start_listeners(&state).await;
+    tokio::spawn(findex_server::wal_guard::run(
+        std::sync::Arc::clone(&state),
+        data,
+    ));
     let _ = ready.set(findex_server::router(state));
     tracing::info!("ready");
 
