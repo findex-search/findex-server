@@ -70,3 +70,69 @@ pub async fn run(state: Arc<AppState>, data_dir: PathBuf) {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use findex_proto::v1::{Batch, Change, EntryRecord, RawName, VolumeAnnounce, change};
+
+    type TestResult<T> = Result<T, Box<dyn std::error::Error>>;
+
+    fn add(state: &AppState, seq: u64) -> TestResult<()> {
+        let mut c = state.catalog.lock().map_err(|_| "poisoned")?;
+        let owner = c.ensure_user("alex")?;
+        let device = match c.device_by_key(b"k")? {
+            Some(d) => d.id,
+            None => c.register_device(owner, "pc", b"k", 1)?,
+        };
+        let volume = VolumeAnnounce {
+            volume_id: 1,
+            ..VolumeAnnounce::default()
+        };
+        c.announce_volume(device, &volume)?;
+        let file = EntryRecord {
+            local_id: seq,
+            name: Some(RawName {
+                bytes: b"a.txt".to_vec(),
+                encoding: 1,
+            }),
+            kind: 1,
+            ..EntryRecord::default()
+        };
+        let batch = Batch {
+            volume_id: 1,
+            seq,
+            changes: vec![Change {
+                kind: Some(change::Kind::Upsert(file)),
+            }],
+            ..Batch::default()
+        };
+        c.apply_batch(device, &batch)?;
+        Ok(())
+    }
+
+    #[test]
+    fn only_records_the_engine_has_applied_are_trimmed() -> TestResult<()> {
+        let dir = std::env::temp_dir().join(format!("findex-upkeep-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let state = AppState::open(&crate::Config {
+            data_dir: dir.clone(),
+        })?;
+        let logged = || -> TestResult<Vec<i64>> {
+            let c = state.catalog.lock().map_err(|_| "poisoned")?;
+            Ok(c.changes_since(0, 10)?.iter().map(|r| r.seq).collect())
+        };
+        add(&state, 1)?;
+        trim(&state);
+        assert_eq!(logged()?, [1], "the engine hasn't seen it");
+        {
+            let c = state.catalog.lock().map_err(|_| "poisoned")?;
+            state.engine.write().sync(&c)?;
+        }
+        add(&state, 2)?;
+        trim(&state);
+        assert_eq!(logged()?, [2], "the second one is still needed");
+        std::fs::remove_dir_all(&dir)?;
+        Ok(())
+    }
+}
