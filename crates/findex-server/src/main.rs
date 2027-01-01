@@ -12,7 +12,8 @@ fn data_dir() -> std::path::PathBuf {
 
 use findex_server::auth::hex;
 
-const USAGE: &str = "usage: findex-server [key | add-user <name> [--admin] | add-token <user> <name> | enroll <user> <device> <url> | module ... | healthcheck | --version]
+const USAGE: &str = "usage: findex-server [key | add-user <name> [--admin] | add-token <user> <name> | enroll <user> <device> <url> | module ... | compact | healthcheck | --version]
+compact: rebuilds the database without its history; only while no server runs on it.
 Without a command it runs the server.";
 /// What [`admin`] handles.
 const COMMANDS: &[&str] = &["key", "add-user", "add-token", "enroll", "module"];
@@ -193,6 +194,26 @@ fn healthcheck() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `compact`: rebuilds the Catalog without its Change Log while no Server runs on it. The old file
+/// stays as `catalog.db.old` for the owner to delete.
+fn compact() -> anyhow::Result<()> {
+    let path = data_dir().join("catalog.db");
+    let started = std::time::Instant::now();
+    println!("rebuilding {}", path.display());
+    let r = findex_catalog::Catalog::rebuild(&path)?;
+    for (table, rows) in &r.rows {
+        println!("  {table}: {rows} rows");
+    }
+    println!(
+        "done in {} s: {} MB before, {} MB now. The old file is {}",
+        started.elapsed().as_secs(),
+        r.bytes.0 >> 20,
+        r.bytes.1 >> 20,
+        r.old.display()
+    );
+    Ok(())
+}
+
 /// The answer to every request while the Server is still loading.
 fn starting() -> axum::response::Response {
     use axum::response::IntoResponse as _;
@@ -227,6 +248,7 @@ async fn main() -> anyhow::Result<()> {
             println!("{USAGE}");
             return Ok(());
         }
+        Some("compact") if args.len() == 1 => return compact(),
         // Checked before anything is opened: loading the index takes minutes and gigabytes.
         Some(c) if COMMANDS.contains(&c) => return admin(&args),
         Some(c) => anyhow::bail!("unknown command or option: {c}\n{USAGE}"),
@@ -263,7 +285,7 @@ async fn main() -> anyhow::Result<()> {
         .await
         .context("loading stopped")??;
     findex_server::modules::start_listeners(&state).await;
-    tokio::spawn(findex_server::wal_guard::run(
+    tokio::spawn(findex_server::upkeep::run(
         std::sync::Arc::clone(&state),
         data,
     ));

@@ -13,8 +13,8 @@ mod sources_api;
 pub mod sync_ws;
 pub mod thumbs_api;
 pub mod transfers;
+pub mod upkeep;
 pub mod wake;
-pub mod wal_guard;
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, OnceLock};
