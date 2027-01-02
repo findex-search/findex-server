@@ -657,7 +657,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -693,7 +693,7 @@ checksum = "f35b0b9b788e7109a8eb0607f5c8a13495edee3ef8e246f60f0664a7cd25b277"
 [[package]]
 name = "findex-catalog"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.22.1#c9af52b07d1bd9334ece8d9c83f4dac472e76799"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.23.0#6a444187216c2f6ac6dd3589ad8ccf7c87104ef5"
 dependencies = [
  "findex-proto",
  "prost",
@@ -704,7 +704,7 @@ dependencies = [
 [[package]]
 name = "findex-engine"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.22.1#c9af52b07d1bd9334ece8d9c83f4dac472e76799"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.23.0#6a444187216c2f6ac6dd3589ad8ccf7c87104ef5"
 dependencies = [
  "findex-catalog",
  "rayon",
@@ -729,7 +729,7 @@ dependencies = [
 [[package]]
 name = "findex-proto"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.22.1#c9af52b07d1bd9334ece8d9c83f4dac472e76799"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.23.0#6a444187216c2f6ac6dd3589ad8ccf7c87104ef5"
 dependencies = [
  "prost",
  "prost-build",
@@ -766,7 +766,7 @@ dependencies = [
 [[package]]
 name = "findex-sync"
 version = "0.0.0"
-source = "git+https://github.com/findex-search/findex-core?tag=v0.22.1#c9af52b07d1bd9334ece8d9c83f4dac472e76799"
+source = "git+https://github.com/findex-search/findex-core?tag=v0.23.0#6a444187216c2f6ac6dd3589ad8ccf7c87104ef5"
 dependencies = [
  "ed25519-dalek",
  "findex-catalog",
@@ -1900,7 +1900,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2231,7 +2231,7 @@ dependencies = [
  "fastrand",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -2912,7 +2912,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
